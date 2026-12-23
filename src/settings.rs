@@ -9,6 +9,27 @@ use serde::{Deserialize, Serialize};
 use crate::import::ImportSettings;
 use crate::online::OnlineSettings;
 
+/// When to show what the buttons of the controller do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HintMode {
+    /// While a controller is in use
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HintStyle {
+    /// The symbols of the controller in use
+    #[default]
+    Auto,
+    Xbox,
+    Playstation,
+}
+
 // Not Debug: it has the key of the user
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,6 +44,10 @@ pub struct Settings {
     pub exit_after_launch: bool,
     /// Swaps what a card and its button do: play and show the details.
     pub cover_launches_game: bool,
+    /// The games played last, above the library.
+    pub show_continue_playing: bool,
+    pub hint_mode: HintMode,
+    pub hint_style: HintStyle,
     pub import: ImportSettings,
     pub online: OnlineSettings,
 }
@@ -33,11 +58,14 @@ impl Default for Settings {
             path: PathBuf::new(),
             sort: "last_played".into(),
             width: 1170,
-            height: 795,
+            height: 900,
             maximized: false,
             show_sidebar: false,
             exit_after_launch: false,
             cover_launches_game: false,
+            show_continue_playing: true,
+            hint_mode: HintMode::Auto,
+            hint_style: HintStyle::Auto,
             import: ImportSettings::default(),
             online: OnlineSettings::default(),
         }

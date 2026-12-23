@@ -9,6 +9,7 @@ pub mod covers;
 pub mod dates;
 pub mod emulators;
 pub mod game;
+pub mod gamepad;
 pub mod import;
 pub mod launch;
 pub mod library;

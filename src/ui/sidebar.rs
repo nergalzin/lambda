@@ -114,6 +114,18 @@ impl Sidebar {
         }
     }
 
+    /// Go to the next source, or to the previous one with -1.
+    pub fn step(&self, step: i32) {
+        let current = self.list.selected_row().map_or(0, |row| row.index());
+        if let Some(row) = self
+            .list
+            .row_at_index(current + step)
+            .filter(|_| current + step >= 0)
+        {
+            self.list.select_row(Some(&row));
+        }
+    }
+
     fn select_position(&self, position: usize) {
         self.list
             .select_row(self.list.row_at_index(position as i32).as_ref());

@@ -2,14 +2,19 @@ use std::sync::Once;
 
 use gtk::{gdk, gio};
 
+pub mod banner;
 pub mod card;
+mod controller;
 pub mod details;
 pub mod editor;
+pub mod hints;
+mod home;
 pub mod import_page;
 pub mod item;
 mod online;
 pub mod online_page;
 pub mod preferences;
+pub mod rail;
 pub mod shelf;
 pub mod sidebar;
 pub mod window;

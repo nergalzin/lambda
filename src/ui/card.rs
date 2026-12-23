@@ -150,9 +150,23 @@ impl Card {
             move |hover| {
                 update();
                 card.set_playing(hover.contains_pointer());
+                if hover.contains_pointer()
+                    && let Some(item) = card.item()
+                {
+                    let _ = card.activate_action("win.point-at", Some(&item.id().to_variant()));
+                }
             }
         ));
-        imp.menu.connect_active_notify(move |_| update());
+        imp.menu.connect_active_notify(glib::clone!(
+            #[weak(rename_to = card)]
+            self,
+            move |menu| {
+                update();
+                if !menu.is_active() {
+                    card.take_focus_back();
+                }
+            }
+        ));
         self.add_controller(hover);
 
         let right_click = gtk::GestureClick::builder()
@@ -258,6 +272,22 @@ impl Card {
             // Back to the first frame
             self.sync();
         }
+    }
+
+    /// The menu had the focus: without it, a keyboard or a controller would start again from the
+    /// first game. Something the menu opened may have it already.
+    fn take_focus_back(&self) {
+        glib::idle_add_local_once(glib::clone!(
+            #[weak(rename_to = card)]
+            self,
+            move || {
+                let focus = card.root().and_then(|root| root.focus());
+                let is_lost = focus.is_none_or(|focus| focus.is_ancestor(&card));
+                if let Some(cell) = card.parent().filter(|cell| is_lost && cell.is_mapped()) {
+                    cell.grab_focus();
+                }
+            }
+        ));
     }
 
     fn sync(&self) {

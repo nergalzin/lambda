@@ -12,11 +12,13 @@ use std::rc::Rc;
 use adw::prelude::*;
 use common::server::Server;
 use common::{pump, wait};
+use gilrs::{Axis, Button};
 use gtk::{gdk, graphene};
+use lambda::gamepad::{Event, Family};
 use lambda::import::{Places, Source};
 use lambda::library::Library;
 use lambda::online::Services;
-use lambda::settings::Settings;
+use lambda::settings::{HintStyle, Settings};
 use lambda::ui::card::Card;
 use lambda::ui::item::GameItem;
 use lambda::ui::window::MainWindow;
@@ -52,6 +54,8 @@ fn main() {
         "nothing is sent until the user wants it"
     );
     online(&ui, dir.path(), &server);
+    home(&ui, dir.path());
+    controller(&ui, dir.path());
     preferences(&app, ui, dir.path(), services);
     println!("ui: ok");
 }
@@ -454,16 +458,27 @@ fn import(ui: &Rc<MainWindow>, root: &Path) {
     });
 }
 
-/// The columns with a card, which can be fewer than the grid is allowed to have.
+/// How many columns have a card, after checking that they are together and centered.
 fn columns_shown(ui: &Rc<MainWindow>) -> usize {
     let grid = &ui.shelf.grid;
-    cards(grid.upcast_ref())
+    let room = grid.parent().unwrap();
+    let left: BTreeSet<_> = cards(grid.upcast_ref())
         .iter()
         .filter(|card| card.is_mapped())
-        .filter_map(|card| card.compute_bounds(grid))
+        .filter_map(|card| card.compute_bounds(&room))
         .map(|bounds| bounds.x() as i32)
-        .collect::<BTreeSet<_>>()
-        .len()
+        .collect();
+    let left: Vec<_> = left.into_iter().collect();
+    let is_full = left.len() == grid.max_columns() as usize;
+    let together = left.windows(2).all(|pair| pair[1] - pair[0] == 212);
+    let margins = left.first().zip(left.last());
+    let centered =
+        margins.is_some_and(|(first, last)| (first - (room.width() - last - 200)).abs() <= 1);
+    if is_full && together && centered {
+        left.len()
+    } else {
+        0
+    }
 }
 
 fn layout(ui: &Rc<MainWindow>) {
@@ -674,6 +689,315 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     preferences.online.protondb.set_active(false);
     wait("no ratings", || rating("steam_620").is_none());
     preferences.dialog.force_close();
+    wait("the preferences to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+}
+
+fn home(ui: &Rc<MainWindow>, root: &Path) {
+    ui.window.set_default_size(1170, 880);
+    let games = names(ui);
+    let recent = || -> Vec<String> {
+        let buttons = ui.rail.buttons();
+        buttons
+            .iter()
+            .map(|button| button.tooltip_text().unwrap().to_string())
+            .collect()
+    };
+    wait("the row of recent games", || {
+        ui.rail_revealer.is_child_revealed()
+    });
+    // Only the ones that were played, in their order
+    assert!(!recent().is_empty() && recent().len() < games.len());
+    assert_eq!(recent()[..], games[..recent().len()]);
+
+    // Side by side, from the left
+    let width: i32 = ui.rail.buttons().iter().map(|button| button.width()).sum();
+    assert!(width <= 110 * recent().len() as i32, "{width}");
+
+    // The banner follows what is pointed at, and stays on it
+    action(ui, "point-at", Some("alpha"));
+    action(ui, "point-at", Some("beta"));
+    wait("the banner", || ui.banner.title.label() == "Gamma");
+    pump(400);
+    shot(ui, "home");
+    ui.rail.buttons()[0].grab_focus();
+    let first = recent()[0].clone();
+    wait("the banner to follow the focus", || {
+        ui.banner.title.label() == first
+    });
+
+    // Playing from the row moves the game to the front, and the focus goes with it
+    let last = ui.rail.buttons().pop().unwrap();
+    let name = last.tooltip_text().unwrap().to_string();
+    last.grab_focus();
+    last.emit_clicked();
+    wait("the game to be the first", || recent()[0] == name);
+    assert_eq!(focus(ui), Some(last.upcast()));
+
+    // The buttons of the banner act on its game
+    action(ui, "point-at", Some("beta"));
+    wait("the banner", || ui.banner.title.label() == "Gamma");
+    // As a click does
+    ui.banner.details.grab_focus();
+    ui.banner.details.emit_clicked();
+    wait("the page of the game", || {
+        ui.details.title.label() == "Gamma" && ui.details.title.is_mapped()
+    });
+    ui.navigation.pop();
+    // Dates are in seconds
+    pump(1100);
+    ui.banner.play.emit_clicked();
+    wait("the game to be played", || {
+        file(root, "beta")["last_played"] != json!(0) && recent()[0] == "Gamma"
+    });
+
+    // A hidden game leaves both
+    action(ui, "hide", Some("beta"));
+    wait("another game", || {
+        recent()[0] != "Gamma" && ui.banner.title.label() != "Gamma"
+    });
+    action(ui, "undo", None);
+
+    // A search needs the room, and so does a window that is small
+    action(ui, "search", None);
+    wait("no banner", || !ui.home.is_child_revealed());
+    action(ui, "search", None);
+    wait("the banner again", || ui.home.is_child_revealed());
+    ui.window.set_default_size(1170, 700);
+    // Everything goes away for a frame when a breakpoint applies: wait for both
+    wait("the banner without the row in a short window", || {
+        ui.banner.widget.is_mapped() && !ui.rail.widget.is_mapped()
+    });
+    ui.window.set_default_size(400, 880);
+    wait("a narrow window", || {
+        ui.window.width() == 400 && !ui.rail.widget.is_mapped()
+    });
+    pump(400);
+    shot(ui, "home-narrow");
+    ui.window.set_default_size(1170, 880);
+    wait("the row again", || ui.rail.widget.is_mapped());
+}
+
+fn controller(ui: &Rc<MainWindow>, root: &Path) {
+    let press = |button| {
+        ui.on_pad(Event::Button(1, button, true));
+        ui.on_pad(Event::Button(1, button, false));
+        pump(80);
+    };
+    let legend = || ui.hint_bar.text();
+    let is_shown = || ui.hint_bar.widget.reveals_child();
+    let card = || {
+        focus(ui)
+            .and_then(|focus| focus.first_child())
+            .and_downcast::<Card>()
+    };
+    let name = || {
+        card()
+            .and_then(|card| card.item())
+            .map(|item| item.game().name.clone())
+    };
+    let in_sidebar = || focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.sidebar.list));
+    let columns = columns_shown(ui);
+    let games = names(ui);
+    assert!(ui.window.is_active() && columns > 2 && games.len() > columns + 1);
+    if !ui.split.shows_sidebar() {
+        action(ui, "sidebar", None);
+        pump(500);
+    }
+    let columns = columns_shown(ui).min(columns);
+
+    // Being connected is not being used
+    ui.on_pad(Event::Connected(0, Family::Xbox));
+    ui.on_pad(Event::Connected(1, Family::Playstation));
+    assert!(!is_shown());
+
+    ui.shelf
+        .grid
+        .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
+    ui.shelf.grid.grab_focus();
+    wait("the first card", || name().as_ref() == Some(&games[0]));
+    press(Button::DPadRight);
+    assert_eq!(name().as_ref(), Some(&games[1]));
+    assert!(is_shown());
+    assert_eq!(
+        legend(),
+        [
+            "Cross Play",
+            "Square Menu",
+            "Triangle Search",
+            "L1 R1 Sources",
+            "OPTIONS Sidebar"
+        ]
+    );
+    wait("the banner to follow", || {
+        ui.banner.title.label() == games[1]
+    });
+    pump(300);
+    shot(ui, "controller-playstation");
+    press(Button::DPadDown);
+    assert_eq!(name().as_ref(), games.get(columns + 1));
+    press(Button::DPadUp);
+    press(Button::DPadLeft);
+    assert_eq!(name().as_ref(), Some(&games[0]));
+
+    // The stick, with the other controller, whose symbols are shown
+    ui.on_pad(Event::Stick(0, Axis::LeftStickX, 1.0));
+    assert_eq!(name().as_ref(), Some(&games[1]));
+    assert_eq!(legend()[0], "A Play");
+    wait("a held direction to repeat", || {
+        name().is_some() && name().as_ref() != Some(&games[1])
+    });
+    ui.on_pad(Event::Stick(0, Axis::LeftStickX, 0.0));
+    let stopped = name();
+    pump(600);
+    assert_eq!(name(), stopped);
+    shot(ui, "controller-xbox");
+
+    // Up from the first row: recent games, banner, and back
+    ui.shelf
+        .grid
+        .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
+    ui.shelf.grid.grab_focus();
+    press(Button::DPadUp);
+    let in_rail = || focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.rail.widget));
+    assert!(in_rail());
+    assert_eq!(legend()[..2], ["Cross Play", "Triangle Search"]);
+    press(Button::DPadUp);
+    assert!(focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.banner.widget)));
+    assert_eq!(legend()[0], "Cross Select");
+    press(Button::DPadDown);
+    assert!(in_rail());
+    press(Button::DPadDown);
+    assert!(name().is_some());
+
+    // The sidebar is to the left of the first column
+    ui.shelf
+        .grid
+        .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
+    ui.shelf.grid.grab_focus();
+    press(Button::DPadLeft);
+    assert!(in_sidebar());
+    assert_eq!(
+        legend(),
+        ["Cross Select", "L1 R1 Sources", "OPTIONS Sidebar"]
+    );
+    press(Button::DPadRight);
+    assert!(name().is_some() && !in_sidebar());
+    press(Button::RightTrigger);
+    assert!(ui.sidebar.selected().is_some());
+    press(Button::LeftTrigger);
+    press(Button::LeftTrigger);
+    assert!(ui.sidebar.selected().is_none());
+    press(Button::Start);
+    assert!(!ui.split.shows_sidebar());
+    press(Button::Start);
+    assert!(ui.split.shows_sidebar() && in_sidebar());
+    press(Button::DPadRight);
+
+    // The menu of a game, and its page
+    pump(500);
+    ui.shelf
+        .grid
+        .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
+    ui.shelf.grid.grab_focus();
+    press(Button::DPadRight);
+    let game = name().unwrap();
+    press(Button::West);
+    wait("the menu", || legend() == ["Cross Select", "Circle Close"]);
+    // Nothing behind the menu reacts
+    press(Button::North);
+    assert!(!ui.shelf.search_bar.is_search_mode());
+    press(Button::East);
+    wait("the menu to close", || legend().len() > 2);
+    assert_eq!(name().as_ref(), Some(&game));
+    press(Button::West);
+    wait("the menu", || legend().len() == 2);
+    pump(200);
+    press(Button::South);
+    wait("the page of the game", || {
+        ui.details.title.is_mapped() && ui.details.title.label() == game
+    });
+    pump(500);
+    assert_eq!(legend(), ["Cross Select", "Circle Back"]);
+    let play = focus(ui);
+    press(Button::DPadRight);
+    assert_ne!(focus(ui), play);
+    press(Button::East);
+    wait("the library", || !ui.details.title.is_mapped());
+    pump(500);
+    assert_eq!(name().as_ref(), Some(&game), "the focus is where it was");
+
+    // Searching
+    press(Button::North);
+    assert!(ui.shelf.search_bar.is_search_mode());
+    assert_eq!(legend(), ["Circle Close Search"]);
+    pump(400);
+    press(Button::DPadDown);
+    assert!(name().is_some(), "from the search to its results");
+    assert_eq!(
+        legend(),
+        ["Cross Play", "Square Menu", "Circle Close Search"]
+    );
+    press(Button::East);
+    assert!(!ui.shelf.search_bar.is_search_mode());
+    pump(500);
+
+    // A dialog
+    let dialog = ui.preferences();
+    wait("the preferences", || {
+        dialog.dialog.is_mapped() && legend().len() == 2
+    });
+    pump(400);
+    let before = focus(ui);
+    press(Button::DPadDown);
+    press(Button::DPadDown);
+    assert_ne!(focus(ui), before);
+    assert!(focus(ui).unwrap().is_ancestor(&dialog.dialog));
+    press(Button::East);
+    wait("the preferences to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+    pump(400);
+
+    // Cross on a card plays it, also when a click shows the details
+    fs::remove_file(root.join("ran")).unwrap();
+    let position = names(ui).iter().position(|name| name == "Alpha").unwrap() as u32;
+    ui.shelf
+        .grid
+        .scroll_to(position, gtk::ListScrollFlags::FOCUS, None);
+    ui.shelf.grid.grab_focus();
+    wait("Alpha", || name().as_deref() == Some("Alpha"));
+    press(Button::South);
+    wait("the game to run", || root.join("ran").exists());
+
+    // Back to the mouse or the keyboard
+    ui.leave_controller();
+    assert!(!is_shown());
+    press(Button::DPadRight);
+    assert!(is_shown());
+    ui.on_pad(Event::Disconnected(1));
+    assert!(is_shown(), "the other one is still there");
+    ui.on_pad(Event::Disconnected(0));
+    assert!(!is_shown());
+
+    let dialog = ui.preferences();
+    wait("the preferences", || dialog.dialog.is_mapped());
+    dialog.hint_mode.set_selected(1);
+    assert!(is_shown());
+    dialog.hint_style.set_selected(2);
+    assert_eq!(legend()[0], "Cross Select");
+    dialog.show_continue_playing.set_active(false);
+    wait("no row of recent games", || {
+        !ui.rail_revealer.reveals_child()
+    });
+    pump(400);
+    shot(ui, "controller-preferences");
+    dialog.hint_mode.set_selected(0);
+    dialog.show_continue_playing.set_active(true);
+    let saved = Settings::load(root.join("settings.json"));
+    assert!(saved.show_continue_playing && saved.hint_style == HintStyle::Playstation);
+    dialog.dialog.force_close();
     wait("the preferences to close", || {
         ui.window.visible_dialog().is_none()
     });

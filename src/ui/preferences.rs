@@ -14,6 +14,9 @@ pub struct Preferences {
     pub dialog: adw::PreferencesDialog,
     pub exit_after_launch: adw::SwitchRow,
     pub cover_launches_game: adw::SwitchRow,
+    pub show_continue_playing: adw::SwitchRow,
+    pub hint_mode: adw::ComboRow,
+    pub hint_style: adw::ComboRow,
     pub remove_all: adw::ButtonRow,
     pub import: ImportPage,
     pub online: Rc<OnlinePage>,
@@ -31,6 +34,32 @@ impl Preferences {
         let behavior = adw::PreferencesGroup::builder().title("Behavior").build();
         behavior.add(&exit_after_launch);
         behavior.add(&cover_launches_game);
+        let show_continue_playing = adw::SwitchRow::builder()
+            .title("Continue Playing")
+            .subtitle("The games played last, above the library. Needs a tall window")
+            .build();
+        behavior.add(&show_continue_playing);
+
+        let choice = |title: &str, subtitle: &str, choices: &[&str]| {
+            adw::ComboRow::builder()
+                .title(title)
+                .subtitle(subtitle)
+                .model(&gtk::StringList::new(choices))
+                .build()
+        };
+        let hint_mode = choice(
+            "Button Hints",
+            "What each button does, at the bottom of the window",
+            &["While Using a Controller", "Always", "Never"],
+        );
+        let hint_style = choice(
+            "Button Symbols",
+            "",
+            &["Same as the Controller", "Xbox", "PlayStation"],
+        );
+        let controller = adw::PreferencesGroup::builder().title("Controller").build();
+        controller.add(&hint_mode);
+        controller.add(&hint_style);
 
         let remove_all = adw::ButtonRow::builder().title("Remove All Games").build();
         // Not in the builder: that would replace the classes of the row
@@ -45,6 +74,7 @@ impl Preferences {
             .icon_name("user-home-symbolic")
             .build();
         page.add(&behavior);
+        page.add(&controller);
         page.add(&danger);
         let dialog = adw::PreferencesDialog::new();
         dialog.add(&page);
@@ -54,6 +84,9 @@ impl Preferences {
             dialog,
             exit_after_launch,
             cover_launches_game,
+            show_continue_playing,
+            hint_mode,
+            hint_style,
             remove_all,
             import,
             online,

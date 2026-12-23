@@ -16,13 +16,17 @@ use crate::online::Services;
 use crate::online::protondb::Ratings;
 use crate::platform::{badge, base_source, client_command};
 use crate::query::SortMode;
-use crate::settings::Settings;
+use crate::settings::{HintMode, HintStyle, Settings};
+use crate::ui::banner::Banner;
+use crate::ui::controller::Controller;
 use crate::ui::details::Details;
 use crate::ui::editor::{CoverChange, Edit, Editor};
+use crate::ui::hints::HintBar;
 use crate::ui::import_page::ImportPage;
 use crate::ui::item::GameItem;
 use crate::ui::online::CoverJob;
 use crate::ui::preferences::Preferences;
+use crate::ui::rail::Rail;
 use crate::ui::shelf::{Shelf, sorted};
 use crate::ui::sidebar::Sidebar;
 use crate::{APP_ID, launch};
@@ -50,8 +54,18 @@ pub struct MainWindow {
     pub details: Rc<Details>,
     pub covers: Rc<Covers>,
     pub library: Library,
-    library_page: adw::NavigationPage,
-    hidden_page: adw::NavigationPage,
+    pub banner: Rc<Banner>,
+    pub rail: Rail,
+    /// The banner and the row of recent games
+    pub home: gtk::Revealer,
+    pub rail_revealer: gtk::Revealer,
+    pub hint_bar: HintBar,
+    pub(super) controller: Controller,
+    pub(super) home_queued: Cell<bool>,
+    /// The game that will be in the banner in a moment
+    pub(super) pointed: RefCell<Option<GameItem>>,
+    pub(super) library_page: adw::NavigationPage,
+    pub(super) hidden_page: adw::NavigationPage,
     toasts: adw::ToastOverlay,
     last_toast: RefCell<Option<adw::Toast>>,
     pub(super) games: gio::ListStore,
@@ -186,7 +200,14 @@ impl MainWindow {
         let navigation = adw::NavigationView::new();
         navigation.add(&library_page);
         let toasts = adw::ToastOverlay::new();
+        toasts.set_vexpand(true);
         toasts.set_child(Some(&navigation));
+        let hint_bar = HintBar::new();
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        content.append(&toasts);
+        content.append(&hint_bar.widget);
 
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -196,16 +217,39 @@ impl MainWindow {
             .maximized(settings.maximized)
             .width_request(360)
             .height_request(300)
-            .content(&toasts)
+            .content(&content)
             .build();
-        // Only one breakpoint applies at a time, so this one serves every page
+        let rail = Rail::new(&covers);
+        let rail_revealer = gtk::Revealer::builder().child(&rail.widget).build();
+        // Hidden by the breakpoints, whatever the revealer says
+        let rail_room = adw::Bin::builder().child(&rail_revealer).build();
+        let short = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxHeight,
+            820.0,
+            adw::LengthUnit::Px,
+        ));
+        short.add_setter(&rail_room, "visible", Some(&false.to_value()));
+        window.add_breakpoint(short);
+        // Only the last breakpoint that fits applies, so this one serves every page
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
             600.0,
             adw::LengthUnit::Px,
         ));
         narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
+        narrow.add_setter(&rail_room, "visible", Some(&false.to_value()));
         let details = Details::new(&narrow, &ratings);
+        let banner = Banner::new(&covers, &ratings, &narrow);
+        let above = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        above.append(&banner.widget);
+        above.append(&rail_room);
+        let home = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::None)
+            .child(&above)
+            .build();
+        shelf.top.append(&home);
         window.add_breakpoint(narrow);
 
         let this = Rc::new(Self {
@@ -218,6 +262,14 @@ impl MainWindow {
             details,
             covers,
             library,
+            banner,
+            rail,
+            home,
+            rail_revealer,
+            hint_bar,
+            controller: Controller::default(),
+            home_queued: Cell::default(),
+            pointed: RefCell::default(),
             library_page,
             hidden_page,
             toasts,
@@ -237,6 +289,8 @@ impl MainWindow {
         this.connect();
         this.add_actions(app);
         this.update_sidebar();
+        this.connect_home();
+        this.connect_controller();
         this
     }
 
@@ -360,6 +414,11 @@ impl MainWindow {
             on_game("hide", Self::toggle_hidden),
             on_game("remove", Self::remove),
             on_game("open-client", Self::open_client),
+            on_game("point-at", |this, item| {
+                if !this.controller.was_just_used() {
+                    this.point_at(item);
+                }
+            }),
             on_game("protondb", |this, item| {
                 if let Some(rating) = this.ratings.get(&item.game()) {
                     gtk::UriLauncher::new(&rating.url()).launch(
@@ -417,11 +476,11 @@ impl MainWindow {
         }
     }
 
-    fn shows(&self, page: &adw::NavigationPage) -> bool {
+    pub(super) fn shows(&self, page: &adw::NavigationPage) -> bool {
         self.navigation.visible_page().as_ref() == Some(page)
     }
 
-    fn visible_shelf(&self) -> Option<&Rc<Shelf>> {
+    pub(super) fn visible_shelf(&self) -> Option<&Rc<Shelf>> {
         if self.shows(&self.library_page) {
             Some(&self.shelf)
         } else if self.shows(&self.hidden_page) {
@@ -467,7 +526,7 @@ impl MainWindow {
         }
     }
 
-    fn launch(self: &Rc<Self>, item: &GameItem) {
+    pub(super) fn launch(self: &Rc<Self>, item: &GameItem) {
         let mut game = item.game().clone();
         if let Err(error) = launch::run(&game.executable, &glib::home_dir()) {
             self.toast(&format!("Couldn't launch {}: {error}", game.name));
@@ -904,6 +963,48 @@ impl MainWindow {
                     }
                 }
             ));
+        let row = &preferences.show_continue_playing;
+        row.set_active(settings.show_continue_playing);
+        row.connect_active_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |row| {
+                this.settings.borrow_mut().show_continue_playing = row.is_active();
+                this.save_settings();
+                this.refresh_home();
+            }
+        ));
+        const MODES: [HintMode; 3] = [HintMode::Auto, HintMode::Always, HintMode::Never];
+        const STYLES: [HintStyle; 3] = [HintStyle::Auto, HintStyle::Xbox, HintStyle::Playstation];
+        let position = |found: Option<usize>| found.unwrap_or_default() as u32;
+        let row = &preferences.hint_mode;
+        row.set_selected(position(
+            MODES.iter().position(|mode| *mode == settings.hint_mode),
+        ));
+        row.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |row| {
+                this.settings.borrow_mut().hint_mode = MODES[row.selected() as usize % 3];
+                this.save_settings();
+                this.update_hints();
+            }
+        ));
+        let row = &preferences.hint_style;
+        row.set_selected(position(
+            STYLES
+                .iter()
+                .position(|style| *style == settings.hint_style),
+        ));
+        row.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |row| {
+                this.settings.borrow_mut().hint_style = STYLES[row.selected() as usize % 3];
+                this.save_settings();
+                this.update_hints();
+            }
+        ));
         preferences.remove_all.connect_activated(glib::clone!(
             #[weak(rename_to = this)]
             self,

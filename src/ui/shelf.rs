@@ -28,6 +28,8 @@ pub struct Shelf {
     pub shown: gtk::FilterListModel,
     /// Which page is visible: `grid`, `empty` or `no-results`.
     pub stack: gtk::Stack,
+    /// Room for something above the grid.
+    pub top: gtk::Box,
     covers: Rc<Covers>,
     ratings: Rc<Ratings>,
     filter: gtk::CustomFilter,
@@ -116,7 +118,16 @@ impl Shelf {
         let view = adw::ToolbarView::new();
         view.add_top_bar(&header);
         view.add_top_bar(&search_bar);
-        view.set_content(Some(&stack));
+        stack.set_vexpand(true);
+        let top = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        content.append(&top);
+        content.append(&stack);
+        view.set_content(Some(&content));
         // Typing anywhere in this page starts a search
         search_bar.set_key_capture_widget(Some(&view));
 
@@ -128,6 +139,7 @@ impl Shelf {
             grid,
             shown,
             stack,
+            top,
             covers: covers.clone(),
             ratings: ratings.clone(),
             filter,
@@ -212,6 +224,35 @@ impl Shelf {
     pub fn scroll_to_top(&self) {
         if self.shown.n_items() > 0 {
             self.grid.scroll_to(0, gtk::ListScrollFlags::NONE, None);
+        }
+    }
+
+    /// Give the focus to the card of a game, if it is here.
+    pub fn focus_game(&self, item: &GameItem) -> bool {
+        let mut shown = self.shown.iter::<glib::Object>().flatten();
+        let Some(position) = shown.position(|object| object == *item) else {
+            return false;
+        };
+        let flags = gtk::ListScrollFlags::FOCUS;
+        self.grid.scroll_to(position as u32, flags, None);
+        self.grid.grab_focus()
+    }
+
+    /// The column and the row of a cell of the grid.
+    pub fn place_of(&self, cell: &gtk::Widget) -> Option<(u32, u32)> {
+        let item = cell.first_child().and_downcast::<Card>()?.item()?;
+        let mut shown = self.shown.iter::<glib::Object>().flatten();
+        let position = shown.position(|object| object == item)? as u32;
+        let columns = self.grid.max_columns();
+        Some((position % columns, position / columns))
+    }
+
+    /// Move the focus from the first row to what is above the grid. GTK stops there.
+    pub fn focus_above(&self) {
+        if self.search_bar.is_search_mode() {
+            self.search.grab_focus();
+        } else if !self.top.child_focus(gtk::DirectionType::Up) {
+            self.header.child_focus(gtk::DirectionType::TabForward);
         }
     }
 
@@ -302,17 +343,35 @@ mod imp {
     impl ObjectSubclass for Columns {
         const NAME: &'static str = "LambdaColumns";
         type Type = super::Columns;
-        type ParentType = adw::Bin;
+        type ParentType = gtk::Widget;
     }
 
-    impl ObjectImpl for Columns {}
-    impl WidgetImpl for Columns {
-        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
-            self.fit(width);
-            self.parent_size_allocate(width, height, baseline);
+    impl ObjectImpl for Columns {
+        fn dispose(&self) {
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
         }
     }
-    impl BinImpl for Columns {}
+
+    // Not a bin: those have a layout manager, and GTK does not call `size_allocate` then
+    impl WidgetImpl for Columns {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::ConstantSize
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let child = self.obj().first_child();
+            child.map_or((0, 0, -1, -1), |child| child.measure(orientation, for_size))
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.fit(width);
+            if let Some(child) = self.obj().first_child() {
+                child.allocate(width, height, baseline, None);
+            }
+        }
+    }
 
     impl Columns {
         fn fit(&self, width: i32) {
@@ -337,7 +396,7 @@ mod imp {
 
 glib::wrapper! {
     pub struct Columns(ObjectSubclass<imp::Columns>)
-        @extends adw::Bin, gtk::Widget,
+        @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
@@ -350,7 +409,7 @@ impl Columns {
             gtk::style_context_add_provider_for_display(&display, &imp.css, priority);
         }
         let _ = imp.grid.set(grid.clone());
-        this.set_child(Some(scroller));
+        scroller.set_parent(&this);
         this
     }
 }

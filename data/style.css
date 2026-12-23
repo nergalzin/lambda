@@ -49,3 +49,85 @@ button.rating.silver { background: #a6a6a6; }
 button.rating.bronze { background: #cd7f32; }
 button.rating.borked { background: #c62f34; color: white; }
 button.rating.pending { background: #66666b; color: white; }
+
+/* The banner: the blurred cover, under a veil that melts it into the window with
+   the accent color of the system */
+.banner {
+  border-bottom: 1px solid alpha(currentColor, 0.1);
+}
+
+.banner .backdrop {
+  opacity: 0.55;
+}
+
+.banner .veil {
+  background-image: linear-gradient(
+    to right,
+    alpha(@window_bg_color, 0.92) 0%,
+    alpha(mix(@window_bg_color, @accent_bg_color, 0.2), 0.55) 55%,
+    alpha(mix(@window_bg_color, @accent_bg_color, 0.2), 0.5) 100%
+  );
+}
+
+.banner button.client {
+  min-height: 26px;
+  padding: 0 12px;
+  border-radius: 99px;
+}
+
+.banner button.rating {
+  min-height: 26px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
+/* Continue Playing */
+button.rail-item {
+  padding: 6px;
+  border-radius: 12px;
+}
+
+.rail-cover {
+  border-radius: 8px;
+}
+
+/* What the buttons of the controller do */
+.hint-strip {
+  border-top: 1px solid alpha(currentColor, 0.1);
+  background: @headerbar_bg_color;
+}
+
+.hint-items {
+  padding: 8px 6px;
+}
+
+.hint {
+  margin: 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pad {
+  border-radius: 99px;
+  color: white;
+}
+
+.pad.pill {
+  border-radius: 7px;
+  color: @headerbar_fg_color;
+  background: alpha(currentColor, 0.2);
+}
+
+.pad.xbox.south { background: #2e7d32; }
+.pad.xbox.east { background: #c62828; }
+.pad.xbox.west { background: #1565c0; }
+.pad.xbox.north { background: #f9a825; color: #1b1b1f; }
+
+.pad.playstation.south,
+.pad.playstation.east,
+.pad.playstation.west,
+.pad.playstation.north { background: #34343e; }
+.pad.playstation.south { color: #8ab4ff; }
+.pad.playstation.east { color: #ff8080; }
+.pad.playstation.west { color: #f7a8dc; }
+.pad.playstation.north { color: #5fe0ac; }
