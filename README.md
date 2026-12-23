@@ -7,6 +7,24 @@ A game launcher for Linux, written in Rust with GTK 4 and libadwaita. It is the 
 It imports the games of your launchers, and adds, edits, hides, removes and launches them, with the
 mouse, the keyboard or a controller.
 
+![The library: a banner with the game in focus, the games played last, the covers with their launcher and ProtonDB rating, and the legend of the controller](docs/screenshots/library.png)
+
+## Screenshots
+
+The games in these pictures do not exist: their names, covers, ratings and play times were made up
+for them.
+
+| | |
+|---|---|
+| ![The page of a game](docs/screenshots/game.png) | ![The collections of a game](docs/screenshots/collections.png) |
+| **The page of a game**, with its play time and ProtonDB rating | **Collections.** A game can be in many |
+| ![The import preferences](docs/screenshots/import.png) | ![The online preferences](docs/screenshots/online.png) |
+| **Import** from ten sources, each with its switch | **Online services**, off until you turn them on |
+
+![A collection in light mode, with the sidebar and the PlayStation symbols](docs/screenshots/collection-light.png)
+
+**A collection in light mode**, with the sidebar and the legend with PlayStation symbols.
+
 ## Install
 
 There are two ways, and none needs `sudo`. Choose one: with both, the menu shows only one of them.
@@ -191,6 +209,9 @@ The game files use the format of Cartridges. Keys that Lambda does not know are 
 ## Development
 
 `cargo run --release` runs it without installing.
+
+`scripts/screenshots.sh` makes the pictures of this page again, on a virtual display and with a made-up
+library. It needs KWin and Pillow.
 
 `scripts/test.sh` runs every check: format, lints, and the tests, including the real window on a
 virtual display (it needs `kwin_wayland` and `dbus-run-session`).
