@@ -9,6 +9,7 @@ use gtk::glib;
 use serde::Serialize;
 
 use crate::game::{Game, SPEC_VERSION};
+use crate::host;
 
 pub struct Library {
     root: PathBuf,
@@ -27,14 +28,20 @@ impl Library {
         self.root.join("games")
     }
 
-    /// Where Gamerdeck and Cartridges keep their libraries.
+    /// Where Gamerdeck and Cartridges keep their libraries, and, for the Flatpak, where Lambda
+    /// installed without it keeps its own.
     pub fn previous_locations() -> Vec<PathBuf> {
         let flatpaks = glib::home_dir().join(".var/app");
-        vec![
-            glib::user_data_dir().join("cartridges"),
+        let data = host::data_dir();
+        let mut folders = vec![
+            data.join("cartridges"),
             flatpaks.join("io.github.nergalzin.Gamerdeck/data/cartridges"),
             flatpaks.join("page.kramo.Cartridges/data/cartridges"),
-        ]
+        ];
+        if host::is_sandboxed() {
+            folders.insert(0, data.join("lambda"));
+        }
+        folders
     }
 
     /// On the first run, start from a copy of the first library found.

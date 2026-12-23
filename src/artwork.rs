@@ -82,7 +82,7 @@ pub fn still(animation: &Path) -> Result<RgbaImage, String> {
     animation::first_frame(animation).map(|image| animation::shrink(image, size))
 }
 
-fn open(image: &Path) -> Result<Pixbuf, String> {
+pub(crate) fn open(image: &Path) -> Result<Pixbuf, String> {
     if !animation::reads(image) {
         return Pixbuf::from_file(image).map_err(|error| error.to_string());
     }

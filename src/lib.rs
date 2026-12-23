@@ -10,12 +10,14 @@ pub mod dates;
 pub mod emulators;
 pub mod game;
 pub mod gamepad;
+pub mod host;
 pub mod import;
 pub mod launch;
 pub mod library;
 pub mod online;
 pub mod platform;
 pub mod query;
+pub mod search_provider;
 pub mod settings;
 pub mod ui;
 

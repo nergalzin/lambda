@@ -9,6 +9,7 @@ use gtk::glib;
 
 use crate::emulators;
 use crate::game::Game;
+use crate::host;
 
 #[derive(Debug, PartialEq)]
 pub struct Client {
@@ -126,9 +127,9 @@ pub fn client_command(game: &Game) -> Option<String> {
         glib::home_dir().join(".local/share/flatpak/app"),
         PathBuf::from("/var/lib/flatpak/app"),
     ];
-    let native = std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|folder| folder.join(client.command).is_file())
-    });
+    let native = host::programs()
+        .iter()
+        .any(|folder| folder.join(client.command).is_file());
     Some(command_for(client, native, &flatpak_folders))
 }
 

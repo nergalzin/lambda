@@ -526,6 +526,22 @@ impl MainWindow {
         }
     }
 
+    /// Launch a game by its id, from outside of the window.
+    pub fn launch_id(self: &Rc<Self>, id: &str) {
+        if let Some(item) = self.find(id) {
+            self.launch(&item);
+        }
+    }
+
+    /// Show the library with this search.
+    pub fn search_for(&self, text: &str) {
+        if !self.shows(&self.library_page) {
+            self.navigation.pop_to_page(&self.library_page);
+        }
+        self.shelf.search_bar.set_search_mode(true);
+        self.shelf.search.set_text(text);
+    }
+
     pub(super) fn launch(self: &Rc<Self>, item: &GameItem) {
         let mut game = item.game().clone();
         if let Err(error) = launch::run(&game.executable, &glib::home_dir()) {
@@ -1133,7 +1149,7 @@ fn about_dialog() -> adw::AboutDialog {
         .build();
     about.add_acknowledgement_section(
         Some("Based on"),
-        &["Cartridges, by kramo and contributors https://apps.gnome.org/Cartridges/"],
+        &["Cartridges and its icon, by kramo and contributors https://apps.gnome.org/Cartridges/"],
     );
     about
 }

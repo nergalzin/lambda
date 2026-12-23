@@ -134,7 +134,7 @@ impl Covers {
     }
 }
 
-fn find(folder: &Path, game_id: &str) -> Option<PathBuf> {
+pub(crate) fn find(folder: &Path, game_id: &str) -> Option<PathBuf> {
     EXTENSIONS
         .map(|extension| folder.join(format!("{game_id}.{extension}")))
         .into_iter()

@@ -314,3 +314,27 @@ fn emulators_are_recognized_behind_wrappers() {
         assert_eq!(detect(command), None, "{command}");
     }
 }
+
+#[test]
+fn the_search_of_gnome() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::new(folder.path().into());
+    for (id, name, played, hidden) in [
+        ("a", "Portal", 1, false),
+        ("b", "Portal 2", 5, false),
+        ("c", "Portal Secret", 9, true),
+        ("d", "Hades", 7, false),
+    ] {
+        let mut game = lambda::game::Game::new(id.into(), "imported", name, "true".into(), 1);
+        (game.last_played, game.hidden) = (played, hidden);
+        game.developer = (id != "d").then(|| "Valve".into());
+        library.save(&game).unwrap();
+    }
+    let search = |text: &str| {
+        let words: Vec<_> = text.split(' ').map(str::to_owned).collect();
+        lambda::search_provider::search(&library, &words)
+    };
+    assert_eq!(search("PORTAL"), ["b", "a"]);
+    assert_eq!(search("valve 2"), ["b"], "words can be apart");
+    assert!(search("secret").is_empty(), "hidden");
+}

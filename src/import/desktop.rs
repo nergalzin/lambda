@@ -11,6 +11,7 @@ use super::not_games::is_not_a_game_entry;
 use super::{Image, ImportSettings, Places, Scan, quote};
 use crate::emulators;
 use crate::game::Game;
+use crate::host;
 
 struct Entry {
     /// The name of the file, without `.desktop`.
@@ -113,7 +114,10 @@ fn game_of(
     {
         return None;
     }
-    let launch = format!("gio launch {}", quote(&entry.path.to_string_lossy()));
+    let launch = format!(
+        "gio launch {}",
+        quote(&host::outside(&entry.path).to_string_lossy())
+    );
     let mut game = Game::new(
         format!("desktop_{}", entry.id),
         "desktop",
@@ -138,7 +142,7 @@ fn is_program(name: &str, places: &Places) -> bool {
             .is_ok_and(|data| data.is_file() && data.permissions().mode() & 0o111 != 0)
     };
     if name.contains('/') {
-        return is_executable(name.into());
+        return is_executable(host::inside(Path::new(name)));
     }
     places
         .programs
@@ -217,7 +221,7 @@ fn is_this_app(id: &str) -> bool {
 /// The biggest version of an icon. GTK can look icons up, but only in the main thread.
 fn find_icon(icon: &str, folders: &[PathBuf]) -> Option<PathBuf> {
     if icon.contains('/') {
-        return Some(PathBuf::from(icon)).filter(|path| path.is_file());
+        return Some(host::inside(Path::new(icon))).filter(|path| path.is_file());
     }
     const SIZES: [&str; 11] = [
         "1024x1024",

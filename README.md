@@ -4,21 +4,79 @@ A game launcher for Linux, written in Rust with GTK 4 and libadwaita. It is the 
 [Gamerdeck](https://github.com/nergalzin/gamerdeck), a fork of
 [Cartridges](https://apps.gnome.org/Cartridges/) by kramo.
 
-**Early development.** It imports the games of your launchers, and adds, edits, hides, removes and
-launches them, with the mouse, the keyboard or a controller. Translations are still to come.
+It imports the games of your launchers, and adds, edits, hides, removes and launches them, with the
+mouse, the keyboard or a controller.
 
-## Run it
+## Install
 
-You need Rust 1.92 or newer, GTK 4.14 or newer and libadwaita 1.6 or newer, and
-`glib-compile-resources` (part of the GLib development files) and the OpenSSL and udev development files.
+There are two ways, and none needs `sudo`. Choose one: with both, the menu shows only one of them.
 
-```sh
-cargo run --release
-```
+| | From the source code | Flatpak |
+|---|---|---|
+| Best for | Arch, CachyOS and other up to date systems | Any system with Flatpak |
+| Library | `~/.local/share/lambda` | `~/.var/app/io.github.nergalzin.Lambda` |
 
-On the first run it copies the library of Gamerdeck or Cartridges to `~/.local/share/lambda`. The
-original is only read. The copy is made once: what changes in the other app later does not appear
-here. To copy it again, close Lambda and delete that folder.
+Both add Lambda to the applications menu, with its icon. On the first run Lambda copies the library
+of Gamerdeck or Cartridges, if you have one. The original is only read, and the copy is made once.
+
+### From the source code
+
+1. Install what it needs. On Arch Linux and CachyOS (`sudo` is for this step only, because it
+   installs packages of the system):
+
+   ```sh
+   sudo pacman -S --needed git rust pkgconf gtk4 libadwaita openssl sqlite systemd-libs glib2-devel
+   ```
+
+   On other systems: Rust 1.92, GTK 4.14 and libadwaita 1.6, or newer, `glib-compile-resources`, and
+   the development files of OpenSSL, SQLite and udev.
+2. Get the code and install it:
+
+   ```sh
+   git clone https://github.com/nergalzin/lambda.git
+   cd lambda
+   scripts/install.sh
+   ```
+
+3. Open Lambda from the applications menu, or run `~/.local/bin/lambda`.
+
+**Update:** in the same folder, run `scripts/update.sh`. Your library and settings stay.
+
+**Uninstall:** run `scripts/uninstall.sh`. It removes what was installed, and asks before deleting
+your library and settings. `--keep-data` and `--delete-data` skip the question. Then you can delete
+the folder with the code.
+
+### Flatpak
+
+1. Get the code as above, and build the package. The first time it downloads about 2 GB of tools:
+
+   ```sh
+   flatpak install --user flathub org.flatpak.Builder
+   scripts/build-flatpak.sh
+   ```
+
+2. Install it:
+
+   ```sh
+   flatpak install --user Lambda.flatpak
+   ```
+
+**Update:** run `git pull`, and then `scripts/build-flatpak.sh` and the command of step 2 again.
+
+**Uninstall:** `flatpak uninstall --user io.github.nergalzin.Lambda` keeps your library and settings.
+Add `--delete-data` to delete them too.
+
+The Flatpak can read and write your files, to find the libraries of the launchers; use the network,
+for the online services; read your controllers; and run commands outside of the sandbox, which is
+how it starts your games.
+
+## Search from GNOME
+
+With the Flatpak, the games also appear in the search of GNOME. Installed in `~/.local` they do not,
+because GNOME only looks in the folders of the system. Hidden games never appear.
+
+From a terminal, `lambda --search TEXT` opens with a search and `lambda --launch ID` launches a game.
+The ID is the name of its file in `games/`, without `.json`.
 
 ## Use it
 
@@ -109,6 +167,8 @@ The game files use the format of Cartridges. Keys that Lambda does not know are 
 
 ## Development
 
+`cargo run --release` runs it without installing.
+
 `scripts/test.sh` runs every check: format, lints, and the tests, including the real window on a
 virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 `LAMBDA_SHOTS=folder` also saves pictures of the window.
@@ -121,6 +181,8 @@ virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 | `src/online/` | The only code that uses the internet: one file per service |
 | `src/animation.rs` | Reading and playing animated covers |
 | `src/gamepad.rs` | Reading controllers, and what each button means |
+| `src/host.rs` | Files and programs outside of the Flatpak |
+| `src/search_provider.rs` | The search of GNOME |
 | `src/artwork.rs` | Turning images into covers and blurred backdrops |
 | `src/covers.rs` | Decoding covers in the background, with a 64 MB cache |
 | `src/ui/window.rs` | The window: it owns the games and everything that changes them |
@@ -135,7 +197,9 @@ virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 ## License
 
 GPL-3.0-or-later (see [LICENSE](LICENSE)), like Cartridges, on which it is based. Thanks to kramo
-and the Cartridges contributors. The console icons have their own licenses: see
+and the Cartridges contributors. The icon of the app is based on the
+one of Cartridges, by kramo and contributors, modified in 2026 (GPL-3.0-or-later). The console icons
+have their own licenses: see
 [data/consoles/README.md](data/consoles/README.md).
 
 Lambda is not affiliated with or endorsed by Valve.

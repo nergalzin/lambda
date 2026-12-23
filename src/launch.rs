@@ -4,7 +4,9 @@ use std::borrow::Cow;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+
+use crate::host;
 
 /// A game added by hand may be just the path of a desktop entry, which is not
 /// a program: it has to be opened by the desktop.
@@ -21,11 +23,10 @@ pub fn shell_command(executable: &str) -> Cow<'_, str> {
 
 /// Run a command line of a game, independent from this app.
 pub fn run(executable: &str, folder: &Path) -> io::Result<()> {
-    let mut command = Command::new("/bin/sh");
+    let mut command = host::command("/bin/sh", folder);
     command
         .arg("-c")
         .arg(shell_command(executable).as_ref())
-        .current_dir(folder)
         .stdin(Stdio::null());
     // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
     // A session of its own keeps the game alive when this app or its terminal closes

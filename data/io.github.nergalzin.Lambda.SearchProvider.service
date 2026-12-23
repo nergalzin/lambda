@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=io.github.nergalzin.Lambda.SearchProvider
+Exec=lambda --search-provider

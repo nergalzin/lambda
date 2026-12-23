@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
+  <gresource prefix="/io/github/nergalzin/Lambda/icons/scalable/apps">
+    <file alias="io.github.nergalzin.Lambda.svg">icons/hicolor/scalable/apps/io.github.nergalzin.Lambda.svg</file>
+  </gresource>
   <gresource prefix="/io/github/nergalzin/Lambda/icons/scalable/categories">
     <file alias="amazon-source-symbolic.svg">icons/amazon-source-symbolic.svg</file>
     <file alias="bottles-source-symbolic.svg">icons/bottles-source-symbolic.svg</file>

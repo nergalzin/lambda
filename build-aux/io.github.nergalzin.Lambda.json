@@ -1,0 +1,65 @@
+{
+  "id": "io.github.nergalzin.Lambda",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "50",
+  "sdk": "org.gnome.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "lambda",
+  "finish-args": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--device=input",
+    "--talk-name=org.freedesktop.Flatpak",
+    "--filesystem=host",
+    "--filesystem=~/.var/app/com.valvesoftware.Steam:ro",
+    "--filesystem=~/.var/app/net.lutris.Lutris:ro",
+    "--filesystem=~/.var/app/io.github.Faugus.faugus-launcher:ro",
+    "--filesystem=~/.var/app/com.heroicgameslauncher.hgl:ro",
+    "--filesystem=~/.var/app/com.usebottles.bottles:ro",
+    "--filesystem=~/.var/app/io.itch.itch:ro",
+    "--filesystem=~/.var/app/org.libretro.RetroArch:ro",
+    "--filesystem=~/.var/app/io.github.nergalzin.Gamerdeck:ro",
+    "--filesystem=~/.var/app/page.kramo.Cartridges:ro",
+    "--filesystem=/var/lib/flatpak/app:ro",
+    "--filesystem=/var/lib/flatpak/exports:ro",
+    "--filesystem=xdg-data/flatpak/app:ro",
+    "--filesystem=xdg-data/flatpak/exports:ro"
+  ],
+  "modules": [
+    {
+      "name": "lambda",
+      "buildsystem": "simple",
+      "build-options": {
+        "append-path": "/usr/lib/sdk/rust-stable/bin",
+        "build-args": [
+          "--share=network"
+        ],
+        "env": {
+          "CARGO_HOME": "/run/build/lambda/cargo-home"
+        }
+      },
+      "build-commands": [
+        "scripts/install.sh --prefix /app"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "..",
+          "skip": [
+            "target",
+            ".git",
+            ".flatpak-builder",
+            ".flatpak-build",
+            ".flatpak-repo",
+            "Lambda.flatpak"
+          ]
+        }
+      ]
+    }
+  ]
+}

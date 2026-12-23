@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::game::Game;
+use crate::host;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
@@ -143,13 +144,11 @@ impl Places {
     pub fn current() -> Self {
         Self {
             home: glib::home_dir(),
-            data: glib::user_data_dir(),
-            config: glib::user_config_dir(),
-            system_data: glib::system_data_dirs(),
+            data: host::data_dir(),
+            config: host::config_dir(),
+            system_data: host::system_data_dirs(),
             system_flatpak: "/var/lib/flatpak".into(),
-            programs: std::env::var_os("PATH")
-                .map(|path| std::env::split_paths(&path).collect())
-                .unwrap_or_default(),
+            programs: host::programs(),
         }
     }
 
