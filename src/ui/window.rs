@@ -1,17 +1,19 @@
 //! The main window: it owns the games and everything that changes them.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::covers::Covers;
+use crate::dates::now;
 use crate::game::Game;
-use crate::import::{self, Image, Places, Plan, Scan, Source};
+use crate::import::{self, Places, Plan, Scan, Source};
 use crate::library::Library;
+use crate::online::Services;
+use crate::online::protondb::Ratings;
 use crate::platform::{badge, base_source, client_command};
 use crate::query::SortMode;
 use crate::settings::Settings;
@@ -19,13 +21,14 @@ use crate::ui::details::Details;
 use crate::ui::editor::{CoverChange, Edit, Editor};
 use crate::ui::import_page::ImportPage;
 use crate::ui::item::GameItem;
+use crate::ui::online::CoverJob;
 use crate::ui::preferences::Preferences;
 use crate::ui::shelf::{Shelf, sorted};
 use crate::ui::sidebar::Sidebar;
 use crate::{APP_ID, launch};
 
 /// Something Ctrl+Z or the button of a toast can take back.
-enum Undo {
+pub(super) enum Undo {
     /// The game was hidden or shown
     Hide(String),
     Remove(Vec<Game>),
@@ -36,9 +39,6 @@ enum Undo {
         gone: Vec<Game>,
     },
 }
-
-/// How many covers an import makes at the same time.
-const COVER_WORKERS: usize = 4;
 
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
@@ -54,15 +54,19 @@ pub struct MainWindow {
     hidden_page: adw::NavigationPage,
     toasts: adw::ToastOverlay,
     last_toast: RefCell<Option<adw::Toast>>,
-    games: gio::ListStore,
+    pub(super) games: gio::ListStore,
     sorter: gtk::CustomSorter,
     sort: Rc<Cell<SortMode>>,
     /// The source chosen in the sidebar, `None` for all
     source: Rc<RefCell<Option<String>>>,
     /// What can be undone, the last one at the end, each with its toast
     undo: RefCell<Vec<(adw::Toast, Undo)>>,
-    settings: RefCell<Settings>,
+    pub(super) settings: RefCell<Settings>,
     places: Places,
+    pub(super) services: Services,
+    pub(super) ratings: Rc<Ratings>,
+    pub(super) updating_covers: Cell<bool>,
+    pub(super) asking_steam: Cell<bool>,
 }
 
 impl MainWindow {
@@ -71,10 +75,12 @@ impl MainWindow {
         library: Library,
         settings: Settings,
         places: Places,
+        services: Services,
     ) -> Rc<Self> {
         super::load_resources();
 
         let covers = Rc::new(Covers::new(library.covers_dir()));
+        let ratings = Ratings::new(services.clone(), settings.online.protondb);
         let sort = Rc::new(Cell::new(
             SortMode::from_id(&settings.sort).unwrap_or_default(),
         ));
@@ -111,6 +117,7 @@ impl MainWindow {
             "library",
             &sorted,
             &covers,
+            &ratings,
             glib::clone!(
                 #[strong]
                 source,
@@ -134,6 +141,7 @@ impl MainWindow {
             "hidden",
             &sorted,
             &covers,
+            &ratings,
             |item| item.game().hidden,
             &adw::StatusPage::builder()
                 .icon_name("view-conceal-symbolic")
@@ -197,7 +205,7 @@ impl MainWindow {
             adw::LengthUnit::Px,
         ));
         narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-        let details = Details::new(&narrow);
+        let details = Details::new(&narrow, &ratings);
         window.add_breakpoint(narrow);
 
         let this = Rc::new(Self {
@@ -221,6 +229,10 @@ impl MainWindow {
             undo: RefCell::default(),
             settings: RefCell::new(settings),
             places,
+            services,
+            ratings,
+            updating_covers: Cell::default(),
+            asking_steam: Cell::default(),
         });
         this.connect();
         this.add_actions(app);
@@ -273,6 +285,7 @@ impl MainWindow {
         self.window.connect_close_request(move |_| {
             if let Some(this) = this.take() {
                 this.save_settings();
+                this.ratings.save();
             }
             glib::Propagation::Proceed
         });
@@ -347,6 +360,15 @@ impl MainWindow {
             on_game("hide", Self::toggle_hidden),
             on_game("remove", Self::remove),
             on_game("open-client", Self::open_client),
+            on_game("protondb", |this, item| {
+                if let Some(rating) = this.ratings.get(&item.game()) {
+                    gtk::UriLauncher::new(&rating.url()).launch(
+                        Some(&this.window),
+                        gio::Cancellable::NONE,
+                        |_| {},
+                    );
+                }
+            }),
             simple("add", |this| {
                 this.add();
             }),
@@ -419,7 +441,7 @@ impl MainWindow {
     // Changing games
 
     /// Save a game and show the change everywhere. Nothing changes if it can't be saved.
-    fn update(&self, item: &GameItem, game: Game) -> bool {
+    pub(super) fn update(&self, item: &GameItem, game: Game) -> bool {
         if !self.save(&game) {
             return false;
         }
@@ -525,7 +547,7 @@ impl MainWindow {
 
     /// Remove games from the library. Their files stay, marked as removed, so that it can be
     /// undone. `missing` ones come back when an import finds them again.
-    fn take_out(&self, ids: &HashSet<String>, missing: bool) -> Vec<Game> {
+    pub(super) fn take_out(&self, ids: &HashSet<String>, missing: bool) -> Vec<Game> {
         let mut removed = Vec::new();
         for position in (0..self.games.n_items()).rev() {
             let Some(item) = self.games.item(position).and_downcast::<GameItem>() else {
@@ -638,7 +660,7 @@ impl MainWindow {
             .iter()
             .flat_map(|scan| scan.problems.clone())
             .collect();
-        let images: Vec<_> = scans
+        let mut images: HashMap<_, _> = scans
             .iter()
             .flat_map(|scan| &scan.found)
             .filter_map(|found| Some((found.game.game_id.clone(), found.image.clone()?)))
@@ -662,7 +684,25 @@ impl MainWindow {
                 self.update(&item, game);
             }
         }
-        self.make_covers(images);
+        self.complete_steam_games();
+        // Asking for every cover that is missing would repeat the same questions each time
+        let jobs: Vec<_> = self
+            .games
+            .iter::<GameItem>()
+            .flatten()
+            .map(|item| CoverJob {
+                image: images.remove(&item.id()),
+                item,
+            })
+            .filter(|job| job.image.is_some() || added.contains(&job.item.id()))
+            .collect();
+        let this = self.clone();
+        glib::spawn_future_local(async move {
+            let (_, failure) = this.make_covers(jobs, false).await;
+            if let Some(failure) = failure.filter(|_| !automatic) {
+                this.explain_sgdb(&failure);
+            }
+        });
 
         let games = |count| if count == 1 { "game" } else { "games" };
         let summary = match (imported, gone.len()) {
@@ -698,53 +738,6 @@ impl MainWindow {
             );
             alert.add_response("close", "Close");
             alert.present(Some(&self.window));
-        }
-    }
-
-    /// Make the covers of the games that have none, a few at a time.
-    fn make_covers(self: &Rc<Self>, images: Vec<(String, Image)>) {
-        let items: HashMap<_, _> = self
-            .games
-            .iter::<GameItem>()
-            .flatten()
-            .map(|item| (item.id(), item))
-            .collect();
-        let waiting: VecDeque<_> = images
-            .into_iter()
-            .filter_map(|(id, image)| Some((items.get(&id)?.clone(), id, image)))
-            .filter(|(item, id, _)| !item.game().no_cover && !self.covers.exists(id))
-            .collect();
-        let waiting = Rc::new(RefCell::new(waiting));
-        let scale = self.window.scale_factor();
-        for _ in 0..COVER_WORKERS {
-            let (waiting, this) = (waiting.clone(), Rc::downgrade(self));
-            let covers = self.covers.clone();
-            glib::spawn_future_local(async move {
-                loop {
-                    let next = waiting.borrow_mut().pop_front();
-                    let Some((item, id, image)) = next else {
-                        break;
-                    };
-                    let cover = covers.prepare(image, scale).await;
-                    let Some(this) = this.upgrade() else {
-                        break;
-                    };
-                    // The user may have chosen one meanwhile
-                    if covers.exists(&id) || item.game().no_cover {
-                        continue;
-                    }
-                    match cover {
-                        Ok(cover) => match covers.install(&id, Some(cover)) {
-                            Ok(()) => item.changed(),
-                            Err(error) => eprintln!("Couldn't save the cover of {id}: {error}"),
-                        },
-                        Err(error) => eprintln!("No cover for {id}: {error}"),
-                    }
-                    if this.details.item().as_ref() == Some(&item) {
-                        this.details.show(&item, &covers);
-                    }
-                }
-            });
         }
     }
 
@@ -816,11 +809,11 @@ impl MainWindow {
         let cover = match edit.cover {
             CoverChange::Keep => Ok(()),
             CoverChange::Remove => {
-                game.no_cover = true;
+                (game.no_cover, game.own_cover) = (true, false);
                 self.covers.install(&id, None)
             }
             CoverChange::Replace(cover) => {
-                game.no_cover = false;
+                (game.no_cover, game.own_cover) = (false, true);
                 self.covers.install(&id, Some(cover))
             }
         };
@@ -859,7 +852,7 @@ impl MainWindow {
                 }
             ),
         );
-        let preferences = Rc::new(Preferences::new(import));
+        let preferences = Rc::new(Preferences::new(import, self.online_page()));
         let removed = &preferences.import.removed;
         removed.connect_activated(glib::clone!(
             #[weak(rename_to = this)]
@@ -956,7 +949,7 @@ impl MainWindow {
         }
     }
 
-    fn toast(&self, text: &str) {
+    pub(super) fn toast(&self, text: &str) {
         self.show_toast(toast(text));
     }
 
@@ -969,7 +962,7 @@ impl MainWindow {
         self.toasts.add_toast(toast);
     }
 
-    fn toast_undo(self: &Rc<Self>, text: &str, undo: Undo) {
+    pub(super) fn toast_undo(self: &Rc<Self>, text: &str, undo: Undo) {
         let toast = toast(text);
         toast.set_button_label(Some("Undo"));
         toast.connect_button_clicked(glib::clone!(
@@ -989,7 +982,7 @@ impl MainWindow {
         self.show_toast(toast);
     }
 
-    fn save_settings(&self) {
+    pub(super) fn save_settings(&self) {
         let mut settings = self.settings.borrow_mut();
         (settings.width, settings.height) = self.window.default_size();
         settings.maximized = self.window.is_maximized();
@@ -997,12 +990,6 @@ impl MainWindow {
             eprintln!("Couldn't save the settings: {error}");
         }
     }
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |now| now.as_secs() as i64)
 }
 
 fn toast(text: &str) -> adw::Toast {

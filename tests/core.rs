@@ -205,7 +205,7 @@ fn settings_survive_a_restart_and_a_broken_file() {
     let mut settings = Settings::load(path.clone());
     settings.sort = "a-z".into();
     settings.save().unwrap();
-    assert_eq!(Settings::load(path.clone()), settings);
+    assert!(Settings::load(path.clone()) == settings);
     fs::write(&path, "{").unwrap();
     assert_eq!(Settings::load(path).sort, "last_played");
 }

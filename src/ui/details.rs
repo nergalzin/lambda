@@ -6,10 +6,13 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
 
+use crate::animation::Player;
 use crate::artwork::{Backdrop, COVER};
 use crate::covers::Covers;
 use crate::dates;
+use crate::online::protondb::Ratings;
 use crate::platform::{Icon, badge};
+use crate::ui::card::show_rating;
 use crate::ui::item::GameItem;
 
 const WEB_SEARCHES: [(&str, &str); 6] = [
@@ -35,8 +38,13 @@ pub struct Details {
     pub play: gtk::Button,
     pub hide: gtk::Button,
     pub client: gtk::Button,
+    pub rating: gtk::Button,
     pub backdrop: gtk::Picture,
-    cover: gtk::Picture,
+    pub cover: gtk::Picture,
+    player: RefCell<Option<Player>>,
+    ratings: Rc<Ratings>,
+    /// To know when the rating of the game arrives
+    changed: RefCell<Option<(GameItem, glib::SignalHandlerId)>>,
     /// Every button, to give them the game they act on
     buttons: Vec<gtk::Button>,
     item: RefCell<Option<GameItem>>,
@@ -46,7 +54,7 @@ pub struct Details {
 
 impl Details {
     /// `narrow` applies to windows with no room for the cover beside the text.
-    pub fn new(narrow: &adw::Breakpoint) -> Rc<Self> {
+    pub fn new(narrow: &adw::Breakpoint, ratings: &Rc<Ratings>) -> Rc<Self> {
         let label = |classes: &[&str], characters| {
             gtk::Label::builder()
                 .halign(gtk::Align::Start)
@@ -114,6 +122,14 @@ impl Details {
         for widget in [&title, &developer, &dates] {
             text.append(widget);
         }
+        let rating = gtk::Button::builder()
+            .halign(gtk::Align::Start)
+            .margin_top(15)
+            .action_name("win.protondb")
+            .action_target(&"".to_variant())
+            .visible(false)
+            .build();
+        text.append(&rating);
         text.append(&toolbar);
 
         let cover = gtk::Picture::builder()
@@ -175,6 +191,7 @@ impl Details {
             );
         }
         narrow.add_setter(&play, "halign", Some(&center));
+        narrow.add_setter(&rating, "halign", Some(&center));
         narrow.add_setter(&small, "halign", Some(&center));
 
         let this = Rc::new(Self {
@@ -185,7 +202,18 @@ impl Details {
             title,
             developer,
             dates,
-            buttons: vec![play.clone(), edit, hide.clone(), remove, client.clone()],
+            buttons: vec![
+                play.clone(),
+                edit,
+                hide.clone(),
+                remove,
+                client.clone(),
+                rating.clone(),
+            ],
+            rating,
+            player: RefCell::default(),
+            ratings: ratings.clone(),
+            changed: RefCell::default(),
             play,
             hide,
             client,
@@ -221,6 +249,16 @@ impl Details {
             ))),
         ));
         this.page.add_controller(delete);
+
+        // An animated cover only moves while it can be seen
+        this.page.connect_hidden(glib::clone!(
+            #[weak]
+            this,
+            move |_| {
+                this.player.take();
+                this.stop_listening();
+            }
+        ));
         this
     }
 
@@ -271,6 +309,27 @@ impl Details {
             self.client.set_tooltip_text(Some(&tooltip));
         }
         self.load_images(game.game_id.clone(), covers.clone());
+        drop(game);
+
+        self.stop_listening();
+        self.show_rating(item);
+        let handler = item.connect_changed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |item| this.show_rating(item)
+        ));
+        self.changed.replace(Some((item.clone(), handler)));
+        self.ratings.request(item);
+    }
+
+    fn show_rating(&self, item: &GameItem) {
+        show_rating(&self.rating, self.ratings.get(&item.game()).as_ref());
+    }
+
+    fn stop_listening(&self) {
+        if let Some((item, handler)) = self.changed.take() {
+            item.disconnect(handler);
+        }
     }
 
     fn load_images(self: &Rc<Self>, id: String, covers: Rc<Covers>) {
@@ -279,6 +338,7 @@ impl Details {
         let cached = covers.cached(&id).flatten();
         self.cover
             .set_paintable(cached.as_ref().or(covers.placeholder()));
+        self.player.take();
         self.tint.replace(None);
         self.backdrop.set_paintable(gtk::gdk::Paintable::NONE);
 
@@ -303,6 +363,15 @@ impl Details {
                 .set_paintable(backdrop.as_ref().map(|backdrop| &backdrop.texture));
             this.tint.replace(backdrop);
             this.apply_tint();
+            if let Some(path) = covers.animation(&id)
+                && this.page.is_mapped()
+                && this.page.settings().is_gtk_enable_animations()
+            {
+                let scale = this.cover.scale_factor();
+                let size = (COVER.0 * scale, COVER.1 * scale);
+                this.player
+                    .replace(Some(Player::new(path, &this.cover, size)));
+            }
         });
     }
 

@@ -1,6 +1,15 @@
 //! Dates as a person would say them.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use gtk::glib::DateTime;
+
+/// In seconds, like every date of a game.
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |now| now.as_secs() as i64)
+}
 
 pub fn relative(timestamp: i64) -> String {
     match (DateTime::from_unix_local(timestamp), DateTime::now_local()) {

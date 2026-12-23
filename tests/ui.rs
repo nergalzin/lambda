@@ -10,10 +10,12 @@ use std::path::Path;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use common::server::Server;
 use common::{pump, wait};
 use gtk::{gdk, graphene};
 use lambda::import::{Places, Source};
 use lambda::library::Library;
+use lambda::online::Services;
 use lambda::settings::Settings;
 use lambda::ui::card::Card;
 use lambda::ui::item::GameItem;
@@ -33,7 +35,9 @@ fn main() {
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.register(gtk::gio::Cancellable::NONE).unwrap();
-    let ui = open(&app, dir.path());
+    let server = Server::new(web);
+    let services = server.services(&dir.path().join("cache"));
+    let ui = open(&app, dir.path(), services.clone());
 
     library(&ui, dir.path());
     sidebar(&ui);
@@ -43,11 +47,16 @@ fn main() {
     add(&ui, dir.path());
     import(&ui, dir.path());
     layout(&ui);
-    preferences(&app, ui, dir.path());
+    assert!(
+        server.asked().is_empty(),
+        "nothing is sent until the user wants it"
+    );
+    online(&ui, dir.path(), &server);
+    preferences(&app, ui, dir.path(), services);
     println!("ui: ok");
 }
 
-fn open(app: &adw::Application, root: &Path) -> Rc<MainWindow> {
+fn open(app: &adw::Application, root: &Path, services: Services) -> Rc<MainWindow> {
     let ui = MainWindow::new(
         app,
         Library::new(root.into()),
@@ -60,6 +69,7 @@ fn open(app: &adw::Application, root: &Path) -> Rc<MainWindow> {
             system_flatpak: root.join("home/flatpak"),
             programs: vec![],
         },
+        services,
     );
     ui.present();
     wait("cards", || !cards(ui.shelf.grid.upcast_ref()).is_empty());
@@ -482,7 +492,194 @@ fn layout(ui: &Rc<MainWindow>) {
     assert!(!ui.split.shows_sidebar(), "it was closed before");
 }
 
-fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path) {
+const MOVING: &[u8] = include_bytes!("data/moving.webp");
+
+/// Portal 2 (620), a tool (7), and a store that knows Hades.
+fn web(path: &str, key: Option<&str>, address: &str) -> (u16, Vec<u8>) {
+    let json = |value: Value| (200, value.to_string().into_bytes());
+    let app = |id: &str, kind: &str, developer: &str| {
+        json(json!({id: {"success": true, "data": {"type": kind, "developers": [developer]}}}))
+    };
+    match path {
+        "/cdn/moving" => (200, MOVING.into()),
+        path if path.starts_with("/sgdb/") && key != Some("good") => (401, vec![]),
+        path if path.starts_with("/sgdb/grids/steam/620") => {
+            json(json!({"data": [{"url": format!("{address}/cdn/moving")}]}))
+        }
+        path if path.starts_with("/steam/appdetails?appids=620&") => app("620", "game", "Valve"),
+        path if path.starts_with("/steam/appdetails?appids=7&") => app("7", "tool", "Someone"),
+        path if path.starts_with("/steam/storesearch/?term=Hades&") => {
+            json(json!({"items": [{"id": 1, "type": "app", "name": "Hades"}]}))
+        }
+        "/protondb/1.json" => json(json!({"tier": "gold", "total": 12})),
+        "/protondb/620.json" => json(json!({"tier": "platinum", "total": 1})),
+        _ => (404, vec![]),
+    }
+}
+
+fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
+    // The launcher that was gone is back
+    let faugus = root.join("home/data/faugus-launcher");
+    fs::create_dir_all(&faugus).unwrap();
+    let games =
+        json!([{"gameid": "Hades", "title": "Hades"}, {"gameid": "Celeste", "title": "Celeste"}]);
+    fs::write(faugus.join("games.json"), games.to_string()).unwrap();
+
+    // Steam, with a game and something that is not one
+    let steam = root.join("home/.steam/steam");
+    let write = |path: &str, text: String| {
+        let path = steam.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "steamapps/libraryfolders.vdf",
+        format!("\"path\" \"{}\"", steam.display()),
+    );
+    for (id, name) in [(620, "Portal 2"), (7, "Some Tool")] {
+        let text = format!("\"appid\" \"{id}\"\n\"name\" \"{name}\"\n\"StateFlags\" \"4\"");
+        write(&format!("steamapps/appmanifest_{id}.acf"), text);
+    }
+    let preferences = ui.preferences();
+    let page = &preferences.online;
+    preferences.dialog.set_visible_page(&page.page);
+    wait("the preferences", || preferences.dialog.is_mapped());
+    assert!(
+        ![&page.protondb, &page.steam, &page.sgdb]
+            .iter()
+            .any(|row| row.is_active())
+    );
+    assert!(!page.sgdb.is_sensitive() && !page.update.is_sensitive());
+    page.protondb.set_active(true);
+    page.steam.set_active(true);
+    page.key.set_text("bad");
+    page.sgdb.set_active(true);
+    page.animated.set_active(true);
+    assert!(page.update.is_sensitive());
+    pump(500);
+    shot(ui, "online-preferences");
+
+    let file_mode = fs::metadata(root.join("settings.json"))
+        .unwrap()
+        .permissions();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&file_mode) & 0o077,
+        0,
+        "it has the key"
+    );
+
+    // The key is wrong: the user is told, and nothing else is asked with it
+    page.update.emit_clicked();
+    let alert = || {
+        ui.window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+    };
+    wait("the alert", || alert().is_some());
+    pump(400);
+    shot(ui, "online-denied");
+    alert().unwrap().force_close();
+    wait("the alert to close", || alert().is_none());
+    page.key.set_text("good");
+    preferences.dialog.force_close();
+    wait("the preferences to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+    assert!(
+        server
+            .asked()
+            .iter()
+            .filter(|asked| asked.key.is_some())
+            .count()
+            <= 4
+    );
+
+    action(ui, "import", None);
+    let cover = root.join("covers/steam_620.webp");
+    wait("the cover", || cover.exists());
+    wait("the developer", || {
+        file(root, "steam_620")["developer"] == "Valve"
+    });
+    wait("the tool to go", || {
+        !names(ui).contains(&"Some Tool".to_owned())
+    });
+    assert!(names(ui).contains(&"Portal 2".to_owned()));
+    let card = |id: &str| {
+        let cards = cards(ui.shelf.grid.upcast_ref());
+        cards
+            .into_iter()
+            .find(|card| card.item().is_some_and(|item| item.id() == id))
+            .unwrap()
+    };
+    let rating = |id: &str| {
+        let button = card(id).rating();
+        button
+            .is_visible()
+            .then(|| button.label().unwrap().to_string())
+    };
+    wait("the rating of a Steam game", || {
+        rating("steam_620").as_deref() == Some("Platinum")
+    });
+    wait("the rating found by title", || {
+        rating("faugus_Hades").as_deref() == Some("Gold")
+    });
+    assert_eq!(rating("alpha"), None);
+    pump(300);
+    shot(ui, "online");
+
+    // Only the card under the pointer moves
+    let picture = card("steam_620").cover();
+    let still = picture.paintable();
+    pump(200);
+    assert_eq!(picture.paintable(), still);
+    card("steam_620").set_playing(true);
+    let mut seen = BTreeSet::new();
+    wait("three frames", || {
+        seen.insert(picture.paintable().unwrap().as_ptr() as usize);
+        seen.len() > 3
+    });
+    card("steam_620").set_playing(false);
+    wait("the first frame", || picture.paintable() == still);
+
+    action(ui, "details", Some("steam_620"));
+    let mut seen = BTreeSet::new();
+    wait("the cover of the page to move", || {
+        seen.insert(ui.details.cover.paintable().unwrap().as_ptr() as usize);
+        seen.len() > 4
+    });
+    assert_eq!(
+        ui.details.rating.tooltip_text().unwrap(),
+        "ProtonDB: Platinum · 1 report"
+    );
+    pump(400);
+    shot(ui, "online-details");
+    ui.navigation.pop();
+    pump(500);
+    let stopped = ui.details.cover.paintable();
+    pump(200);
+    assert_eq!(ui.details.cover.paintable(), stopped);
+
+    // The answers are known: nothing is asked again
+    server.asked();
+    action(ui, "import", None);
+    wait("the import", || {
+        ui.window.lookup_action("import").unwrap().is_enabled()
+    });
+    pump(500);
+    let asked: Vec<_> = server.asked().into_iter().map(|asked| asked.path).collect();
+    assert!(asked.is_empty(), "{asked:?}");
+
+    // Off again: the badges go away
+    let preferences = ui.preferences();
+    preferences.online.protondb.set_active(false);
+    wait("no ratings", || rating("steam_620").is_none());
+    preferences.dialog.force_close();
+    wait("the preferences to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+}
+
+fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path, services: Services) {
     let dialog = ui.preferences();
     wait("the preferences", || dialog.dialog.is_mapped());
     pump(400);
@@ -512,7 +709,7 @@ fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path) {
     drop(ui);
     pump(300);
     assert!(weak.upgrade().is_none(), "the closed window leaks");
-    let ui = open(app, root);
+    let ui = open(app, root, services);
     assert_eq!(names(&ui), before);
 
     let dialog = ui.preferences();

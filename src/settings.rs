@@ -7,8 +7,10 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 
 use crate::import::ImportSettings;
+use crate::online::OnlineSettings;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+// Not Debug: it has the key of the user
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     #[serde(skip)]
@@ -22,6 +24,7 @@ pub struct Settings {
     /// Swaps what a card and its button do: play and show the details.
     pub cover_launches_game: bool,
     pub import: ImportSettings,
+    pub online: OnlineSettings,
 }
 
 impl Default for Settings {
@@ -36,6 +39,7 @@ impl Default for Settings {
             exit_after_launch: false,
             cover_launches_game: false,
             import: ImportSettings::default(),
+            online: OnlineSettings::default(),
         }
     }
 }

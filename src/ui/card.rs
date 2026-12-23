@@ -8,8 +8,10 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gio, glib, pango};
 
+use crate::animation::Player;
 use crate::artwork::COVER;
 use crate::covers::Covers;
+use crate::online::protondb::{Rating, Ratings};
 use crate::platform::{Icon, badge};
 use crate::ui::item::GameItem;
 
@@ -25,7 +27,12 @@ mod imp {
         pub menu: gtk::MenuButton,
         pub platform: gtk::Button,
         pub click_launches: Cell<bool>,
+        /// How well it runs on Linux
+        pub rating: gtk::Button,
         pub covers: OnceCell<Rc<Covers>>,
+        pub ratings: OnceCell<Rc<Ratings>>,
+        /// While an animated cover moves
+        pub player: RefCell<Option<Player>>,
         pub bound: RefCell<Option<(GameItem, glib::SignalHandlerId)>>,
         /// Grows with every bind and change, to drop covers that arrive late
         pub generation: Cell<u64>,
@@ -55,10 +62,11 @@ glib::wrapper! {
 }
 
 impl Card {
-    pub fn new(covers: Rc<Covers>, click_launches: bool) -> Self {
+    pub fn new(covers: Rc<Covers>, ratings: Rc<Ratings>, click_launches: bool) -> Self {
         let card: Self = glib::Object::new();
         let imp = card.imp();
         let _ = imp.covers.set(covers);
+        let _ = imp.ratings.set(ratings);
         imp.click_launches.set(click_launches);
         let (icon, tooltip) = if click_launches {
             ("help-about-symbolic", "Details")
@@ -137,7 +145,12 @@ impl Card {
         hover.connect_contains_pointer_notify(glib::clone!(
             #[strong]
             update,
-            move |_| update()
+            #[weak(rename_to = card)]
+            self,
+            move |hover| {
+                update();
+                card.set_playing(hover.contains_pointer());
+            }
         ));
         imp.menu.connect_active_notify(move |_| update());
         self.add_controller(hover);
@@ -164,6 +177,13 @@ impl Card {
         imp.platform.set_margin_start(6);
         imp.platform.set_margin_bottom(6);
         overlay.add_overlay(&imp.platform);
+
+        imp.rating.set_focusable(false);
+        imp.rating.set_halign(gtk::Align::End);
+        imp.rating.set_valign(gtk::Align::End);
+        imp.rating.set_margin_end(6);
+        imp.rating.set_margin_bottom(6);
+        overlay.add_overlay(&imp.rating);
 
         imp.title.set_ellipsize(pango::EllipsizeMode::End);
         imp.title.set_max_width_chars(1);
@@ -193,6 +213,7 @@ impl Card {
         }
         imp.generation.set(imp.generation.get() + 1);
         imp.menu.popdown();
+        imp.player.take();
         imp.cover.set_paintable(gtk::gdk::Paintable::NONE);
     }
 
@@ -204,8 +225,39 @@ impl Card {
             .map(|(item, _)| item.clone())
     }
 
+    pub fn cover(&self) -> gtk::Picture {
+        self.imp().cover.clone()
+    }
+
+    pub fn rating(&self) -> gtk::Button {
+        self.imp().rating.clone()
+    }
+
     pub fn open_menu(&self) {
         self.imp().menu.popup();
+    }
+
+    /// Move the cover, if it is an animation. Only the card under the pointer does: a screen
+    /// full of them would keep the processor busy.
+    pub fn set_playing(&self, playing: bool) {
+        let imp = self.imp();
+        let Some(id) = self.item().map(|item| item.id()) else {
+            return;
+        };
+        let covers = imp.covers.get().expect("set by new()");
+        let path = covers
+            .animation(&id)
+            .filter(|_| playing && self.settings().is_gtk_enable_animations());
+        let was_playing = imp.player.take().is_some();
+        if let Some(path) = path {
+            let scale = self.scale_factor();
+            let size = (COVER.0 * scale, COVER.1 * scale);
+            imp.player
+                .replace(Some(Player::new(path, &imp.cover, size)));
+        } else if was_playing {
+            // Back to the first frame
+            self.sync();
+        }
     }
 
     fn sync(&self) {
@@ -221,7 +273,11 @@ impl Card {
         } else {
             "win.launch"
         };
-        for (button, action) in [(&imp.button, click), (&imp.platform, "win.open-client")] {
+        for (button, action) in [
+            (&imp.button, click),
+            (&imp.platform, "win.open-client"),
+            (&imp.rating, "win.protondb"),
+        ] {
             // In this order: an action without its game is a warning
             button.set_action_target_value(Some(&id.to_variant()));
             button.set_action_name(Some(action));
@@ -236,6 +292,18 @@ impl Card {
                 Icon::Named(name) => gtk::Image::from_icon_name(name),
                 Icon::Resource(path) => gtk::Image::from_resource(&path),
             }));
+        }
+        let ratings = imp.ratings.get().expect("set by new()");
+        show_rating(&imp.rating, ratings.get(&game).as_ref());
+        ratings.request(&item);
+
+        // A new cover takes the place of the one that was moving
+        if imp.player.take().is_some() {
+            glib::idle_add_local_once(glib::clone!(
+                #[weak(rename_to = card)]
+                self,
+                move || card.set_playing(true)
+            ));
         }
         let generation = imp.generation.get() + 1;
         imp.generation.set(generation);
@@ -291,5 +359,15 @@ impl Card {
             menu.append_section(None, &section);
         }
         Some(menu)
+    }
+}
+
+/// Make a button the badge of a rating, or hide it.
+pub fn show_rating(button: &gtk::Button, rating: Option<&Rating>) {
+    button.set_visible(rating.is_some());
+    if let Some(rating) = rating {
+        button.set_css_classes(&["rating", rating.tier]);
+        button.set_label(rating.name);
+        button.set_tooltip_text(Some(&rating.description()));
     }
 }

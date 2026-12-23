@@ -32,6 +32,9 @@ pub struct Game {
     /// The user deleted the cover: imports don't bring it back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_cover: bool,
+    /// The user chose the cover: it is not replaced by a downloaded one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_cover: bool,
     /// The emulator that runs the game and its console (see `emulators`).
     #[serde(default)]
     pub emulator: Option<String>,
@@ -59,6 +62,7 @@ impl Game {
             blacklisted: false,
             missing: false,
             no_cover: false,
+            own_cover: false,
             emulator: None,
             console: None,
             version: SPEC_VERSION,

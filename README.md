@@ -5,12 +5,12 @@ A game launcher for Linux, written in Rust with GTK 4 and libadwaita. It is the 
 [Cartridges](https://apps.gnome.org/Cartridges/) by kramo.
 
 **Early development.** It imports the games of your launchers, and adds, edits, hides, removes and
-launches them. It does not download covers or game data yet.
+launches them. Playing with a controller and translations are still to come.
 
 ## Run it
 
 You need Rust 1.92 or newer, GTK 4.14 or newer and libadwaita 1.6 or newer, and
-`glib-compile-resources` (part of the GLib development files).
+`glib-compile-resources` (part of the GLib development files) and the OpenSSL development files.
 
 ```sh
 cargo run --release
@@ -55,12 +55,35 @@ every time Lambda starts.
 - When a launcher or a disk cannot be read, its games stay.
 - A game you removed is not imported again. "Removed Games", in the same page, brings it back.
 
+## Online services
+
+All of them are off until you turn them on in Preferences, under Online. With them off, Lambda does
+not use the internet.
+
+| Service | What it gives | What it is sent |
+|---|---|---|
+| ProtonDB | A badge with how well each game runs on Linux | The Steam ID of the game. For games of other launchers, their title goes to the Steam store to find it |
+| Steam | The developer of your Steam games. Apps that are not games are removed, with Undo | The Steam ID of the games |
+| SteamGridDB | Covers for the games you import, or for all with Update Covers | Your key, and the Steam ID or the title of the games |
+
+To use SteamGridDB:
+
+1. Create a free account at [steamgriddb.com](https://www.steamgriddb.com) and get a key in
+   [its preferences](https://www.steamgriddb.com/profile/preferences/api).
+2. Paste it in Preferences, Online, API Key. It is kept in `~/.config/lambda/settings.json`, which
+   only your user can read, and is only sent to SteamGridDB.
+3. Turn on Download Covers.
+
+Covers can be animated (GIF, WebP or PNG). They move under the pointer and in the page of the game,
+unless animations are off in your system. A cover you chose yourself is never replaced.
+
 ## Files
 
 | Folder | What it has |
 |---|---|
 | `~/.local/share/lambda` | The games (`games/*.json`) and their covers (`covers/`) |
 | `~/.config/lambda` | The settings |
+| `~/.cache/lambda` | The ratings of ProtonDB, kept for a week |
 
 The game files use the format of Cartridges. Keys that Lambda does not know are kept.
 
@@ -75,11 +98,14 @@ virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 | `src/game.rs`, `library.rs`, `query.rs`, `launch.rs`, `platform.rs`, `dates.rs`, `settings.rs` | The logic, without widgets |
 | `src/import/` | Reading each launcher (`scan`), and deciding what changes (`plan`) |
 | `src/emulators.rs` | Recognizing the emulator and the console of a game |
+| `src/online/` | The only code that uses the internet: one file per service |
+| `src/animation.rs` | Reading and playing animated covers |
 | `src/artwork.rs` | Turning images into covers and blurred backdrops |
 | `src/covers.rs` | Decoding covers in the background, with a 64 MB cache |
 | `src/ui/window.rs` | The window: it owns the games and everything that changes them |
 | `src/ui/shelf.rs`, `card.rs`, `item.rs` | The grid with its search, a card, and a game as a list item |
-| `src/ui/sidebar.rs`, `details.rs`, `editor.rs`, `preferences.rs`, `import_page.rs` | The other parts of the window |
+| `src/ui/sidebar.rs`, `details.rs`, `editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The other parts of the window |
+| `src/ui/online.rs` | What the window does with the online services |
 | `examples/bench.rs` | Start time, memory and search time of a given library |
 | `examples/scan.rs` | Prints what an import would find, without changing anything |
 

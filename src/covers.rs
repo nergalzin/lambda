@@ -8,10 +8,13 @@ use std::{fs, io};
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
+use crate::animation;
 use crate::artwork::{self, Backdrop, NewCover};
 use crate::import::Image;
+use crate::online::{Failure, Services, steamgriddb};
 
-const EXTENSIONS: [&str; 2] = ["gif", "tiff"];
+/// All but the last are animations.
+const EXTENSIONS: [&str; 4] = ["gif", "webp", "png", "tiff"];
 
 /// Decoded covers kept so that scrolling back is instant. Cards hold their own
 /// reference, so a cover on screen survives being dropped from here.
@@ -84,6 +87,24 @@ impl Covers {
         find(&self.folder, game_id).is_some()
     }
 
+    /// The file of the cover, if it moves.
+    pub fn animation(&self, game_id: &str) -> Option<PathBuf> {
+        find(&self.folder, game_id).filter(|path| is_animation(path))
+    }
+
+    /// Get a cover from SteamGridDB, to be installed or dropped.
+    pub async fn download(
+        &self,
+        services: Services,
+        request: steamgriddb::Request,
+        scale: i32,
+    ) -> Result<NewCover, Failure> {
+        let folder = self.folder.clone();
+        gio::spawn_blocking(move || steamgriddb::cover(&services, &request, &folder, scale))
+            .await
+            .unwrap_or_else(|_| Err(Failure::Later("unexpected error".into())))
+    }
+
     /// Replace the cover of a game, or remove it.
     pub fn install(&self, game_id: &str, cover: Option<NewCover>) -> io::Result<()> {
         let path = |extension| self.folder.join(format!("{game_id}.{extension}"));
@@ -122,9 +143,19 @@ fn find(folder: &Path, game_id: &str) -> Option<PathBuf> {
 
 fn decode(folder: &Path, game_id: &str) -> Option<gdk::Texture> {
     let path = find(folder, game_id)?;
-    gdk::Texture::from_filename(&path)
+    let texture = if is_animation(&path) {
+        artwork::still(&path).map(animation::texture)
+    } else {
+        gdk::Texture::from_filename(&path).map_err(|error| error.to_string())
+    };
+    texture
         .inspect_err(|error| eprintln!("Unusable cover {}: {error}", path.display()))
         .ok()
+}
+
+fn is_animation(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension != "tiff")
 }
 
 fn size(texture: &Option<gdk::Texture>) -> usize {

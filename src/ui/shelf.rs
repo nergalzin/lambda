@@ -9,6 +9,7 @@ use gtk::{gdk, gio, glib};
 
 use crate::artwork::COVER;
 use crate::covers::Covers;
+use crate::online::protondb::Ratings;
 use crate::ui::card::Card;
 use crate::ui::item::GameItem;
 
@@ -28,6 +29,7 @@ pub struct Shelf {
     /// Which page is visible: `grid`, `empty` or `no-results`.
     pub stack: gtk::Stack,
     covers: Rc<Covers>,
+    ratings: Rc<Ratings>,
     filter: gtk::CustomFilter,
     text: Rc<RefCell<String>>,
     click_launches: Cell<bool>,
@@ -39,6 +41,7 @@ impl Shelf {
         name: &str,
         games: &gtk::SortListModel,
         covers: &Rc<Covers>,
+        ratings: &Rc<Ratings>,
         accepts: impl Fn(&GameItem) -> bool + 'static,
         empty: &adw::StatusPage,
     ) -> Rc<Self> {
@@ -126,6 +129,7 @@ impl Shelf {
             shown,
             stack,
             covers: covers.clone(),
+            ratings: ratings.clone(),
             filter,
             text,
             click_launches: Cell::new(false),
@@ -193,7 +197,7 @@ impl Shelf {
         self.click_launches.set(launches);
         // Another factory makes the grid build its cards again
         self.grid
-            .set_factory(Some(&card_factory(&self.covers, launches)));
+            .set_factory(Some(&card_factory(&self.covers, &self.ratings, launches)));
     }
 
     /// Ask again which games belong here.
@@ -236,7 +240,11 @@ impl Shelf {
     }
 }
 
-fn card_factory(covers: &Rc<Covers>, click_launches: bool) -> gtk::SignalListItemFactory {
+fn card_factory(
+    covers: &Rc<Covers>,
+    ratings: &Rc<Ratings>,
+    click_launches: bool,
+) -> gtk::SignalListItemFactory {
     fn list_item(object: &glib::Object) -> &gtk::ListItem {
         object.downcast_ref().expect("a grid only has list items")
     }
@@ -245,8 +253,14 @@ fn card_factory(covers: &Rc<Covers>, click_launches: bool) -> gtk::SignalListIte
     factory.connect_setup(glib::clone!(
         #[strong]
         covers,
+        #[strong]
+        ratings,
         move |_, object| {
-            list_item(object).set_child(Some(&Card::new(covers.clone(), click_launches)));
+            list_item(object).set_child(Some(&Card::new(
+                covers.clone(),
+                ratings.clone(),
+                click_launches,
+            )));
         }
     ));
     factory.connect_bind(|_, object| {

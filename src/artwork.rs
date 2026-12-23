@@ -6,8 +6,10 @@ use std::path::Path;
 use gtk::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
+use image::RgbaImage;
 use tempfile::TempPath;
 
+use crate::animation;
 use crate::import::Image;
 
 /// Size of a cover, for a screen without scaling.
@@ -40,16 +42,13 @@ pub fn prepare(image: &Image, folder: &Path, scale: i32) -> Result<NewCover, Str
         .map_err(|error| error.to_string())?
         .into_temp_path();
 
-    // Kept as it is, so that an animation survives
-    if image
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"))
-    {
-        let texture = gdk::Texture::from_filename(image).map_err(|error| error.to_string())?;
+    if let Some(extension) = animation::extension(image) {
+        // Kept as it is: its frames are made smaller when it plays
+        let texture = animation::texture(still(image)?);
         fs::copy(image, &file).map_err(|error| error.to_string())?;
         return Ok(NewCover {
             file,
-            extension: "gif",
+            extension,
             texture,
         });
     }
@@ -60,11 +59,10 @@ pub fn prepare(image: &Image, folder: &Path, scale: i32) -> Result<NewCover, Str
         .is_some_and(|extension| extension == "svg");
     let source = if is_vector {
         // Drawn at the size it is needed, whatever size it says
-        Pixbuf::from_file_at_size(image, size.0, size.1)
+        Pixbuf::from_file_at_size(image, size.0, size.1).map_err(|error| error.to_string())?
     } else {
-        Pixbuf::from_file(image)
+        open(image)?
     };
-    let source = source.map_err(|error| error.to_string())?;
     let source = source.apply_embedded_orientation().unwrap_or(source);
     let cover = compose(&source, size, fill).ok_or("not enough memory")?;
     let texture = gdk::Texture::for_pixbuf(&cover);
@@ -76,6 +74,31 @@ pub fn prepare(image: &Image, folder: &Path, scale: i32) -> Result<NewCover, Str
         extension: "tiff",
         texture,
     })
+}
+
+/// The first frame of an animation, big enough for a screen with scaling.
+pub fn still(animation: &Path) -> Result<RgbaImage, String> {
+    let size = (COVER.0 * 2, COVER.1 * 2);
+    animation::first_frame(animation).map(|image| animation::shrink(image, size))
+}
+
+fn open(image: &Path) -> Result<Pixbuf, String> {
+    if !animation::reads(image) {
+        return Pixbuf::from_file(image).map_err(|error| error.to_string());
+    }
+    let image = animation::first_frame(image)?;
+    let (width, height) = (image.width() as i32, image.height() as i32);
+    let bytes = glib::Bytes::from_owned(image.into_raw());
+    let colors = gtk::gdk_pixbuf::Colorspace::Rgb;
+    Ok(Pixbuf::from_bytes(
+        &bytes,
+        colors,
+        true,
+        8,
+        width,
+        height,
+        width * 4,
+    ))
 }
 
 /// Fill the cover with the image, over a blurred version of itself when its
@@ -125,7 +148,9 @@ pub struct Backdrop {
 
 pub fn backdrop(cover: &Path) -> Option<Backdrop> {
     let (width, height) = BACKDROP;
-    let small = Pixbuf::from_file_at_scale(cover, width, height, false).ok()?;
+    let small = open(cover)
+        .ok()?
+        .scale_simple(width, height, InterpType::Bilinear)?;
     let (channels, stride) = (small.n_channels() as usize, small.rowstride() as usize);
     let (width, height) = (width as usize, height as usize);
     let source = small.read_pixel_bytes();

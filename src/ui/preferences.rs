@@ -1,11 +1,14 @@
 //! The preferences.
 
+use std::rc::Rc;
+
 use adw::prelude::*;
 use gtk::glib;
 
 use crate::game::Game;
 use crate::platform::{base_source, source_name};
 use crate::ui::import_page::ImportPage;
+use crate::ui::online_page::OnlinePage;
 
 pub struct Preferences {
     pub dialog: adw::PreferencesDialog,
@@ -13,10 +16,11 @@ pub struct Preferences {
     pub cover_launches_game: adw::SwitchRow,
     pub remove_all: adw::ButtonRow,
     pub import: ImportPage,
+    pub online: Rc<OnlinePage>,
 }
 
 impl Preferences {
-    pub fn new(import: ImportPage) -> Self {
+    pub fn new(import: ImportPage, online: Rc<OnlinePage>) -> Self {
         let exit_after_launch = adw::SwitchRow::builder()
             .title("Exit After Launching Games")
             .build();
@@ -45,12 +49,14 @@ impl Preferences {
         let dialog = adw::PreferencesDialog::new();
         dialog.add(&page);
         dialog.add(&import.page);
+        dialog.add(&online.page);
         Self {
             dialog,
             exit_after_launch,
             cover_launches_game,
             remove_all,
             import,
+            online,
         }
     }
 

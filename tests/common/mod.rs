@@ -1,5 +1,9 @@
 //! Helpers to drive the real window on a virtual display.
 
+#![allow(dead_code)]
+
+pub mod server;
+
 use std::time::{Duration, Instant};
 
 use gtk::glib;

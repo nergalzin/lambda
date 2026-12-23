@@ -12,6 +12,7 @@ use common::{pump, wait};
 use gtk::glib;
 use lambda::import::Places;
 use lambda::library::Library;
+use lambda::online::Services;
 use lambda::settings::Settings;
 use lambda::ui::window::MainWindow;
 
@@ -27,7 +28,13 @@ fn main() {
     app.register(gtk::gio::Cancellable::NONE).unwrap();
     let mut settings = Settings::load(config.path().join("settings.json"));
     (settings.width, settings.height) = (1024, 768);
-    let ui = MainWindow::new(&app, Library::new(root), settings, Places::current());
+    let ui = MainWindow::new(
+        &app,
+        Library::new(root),
+        settings,
+        Places::current(),
+        Services::real(),
+    );
     ui.present();
     let ready = std::rc::Rc::new(std::cell::Cell::new(false));
     glib::idle_add_local_once(glib::clone!(

@@ -1,0 +1,327 @@
+//! What the window does with the online services.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::time::Duration;
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+
+use crate::artwork::NewCover;
+use crate::game::Game;
+use crate::import::Image;
+use crate::online::{Failure, OnlineSettings, steam, steam_id, steamgriddb};
+use crate::ui::item::GameItem;
+use crate::ui::online_page::OnlinePage;
+use crate::ui::window::{MainWindow, Undo};
+
+/// How many covers are made at the same time.
+const COVER_WORKERS: usize = 4;
+/// Failures in a row that mean that there is no point in going on.
+const FAILURES: u32 = 3;
+/// The store answers about 200 questions every 5 minutes.
+const STORE_BURST: usize = 100;
+const STORE_PACE: Duration = Duration::from_millis(1600);
+
+/// A game whose cover is missing or can be a better one.
+pub(super) struct CoverJob {
+    pub item: GameItem,
+    /// What its launcher has.
+    pub image: Option<Image>,
+}
+
+#[derive(Default)]
+struct CoverRun {
+    waiting: RefCell<VecDeque<CoverJob>>,
+    made: Cell<usize>,
+    failures: Cell<u32>,
+    /// Why SteamGridDB is not asked anymore.
+    stopped: RefCell<Option<Failure>>,
+}
+
+impl MainWindow {
+    pub(super) fn online_page(self: &Rc<Self>) -> Rc<OnlinePage> {
+        let settings = self.settings.borrow().online.clone();
+        let page = Rc::new(OnlinePage::new(
+            settings,
+            glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |online| this.set_online(online)
+            ),
+        ));
+        page.set_updating(self.updating_covers.get());
+        page.update.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak]
+            page,
+            move |_| {
+                page.set_updating(true);
+                glib::spawn_future_local(async move {
+                    this.update_covers().await;
+                    page.set_updating(false);
+                });
+            }
+        ));
+        page
+    }
+
+    fn set_online(self: &Rc<Self>, online: OnlineSettings) {
+        let old = std::mem::replace(&mut self.settings.borrow_mut().online, online.clone());
+        self.save_settings();
+        if old.protondb != online.protondb {
+            self.ratings.set_enabled(online.protondb);
+            // The cards ask for their rating when they are built
+            let launches = self.settings.borrow().cover_launches_game;
+            for shelf in [&self.shelf, &self.hidden_shelf] {
+                shelf.set_click_launches(launches);
+            }
+            if let Some(item) = self.details.item() {
+                self.details.show(&item, &self.covers);
+            }
+        }
+        if online.steam && !old.steam {
+            self.complete_steam_games();
+        }
+    }
+
+    /// Ask the store about the Steam games without a developer, one at a time.
+    pub(super) fn complete_steam_games(self: &Rc<Self>) {
+        if !self.settings.borrow().online.steam || self.asking_steam.replace(true) {
+            return;
+        }
+        let ids: Vec<_> = self
+            .games
+            .iter::<GameItem>()
+            .flatten()
+            .filter(|item| item.game().developer.is_none())
+            .filter_map(|item| Some((item.id(), steam_id(&item.game())?.to_owned())))
+            .collect();
+        let services = self.services.clone();
+        let this = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let mut failures = 0;
+            let mut not_games = Vec::new();
+            for (position, (game_id, id)) in ids.into_iter().enumerate() {
+                if position >= STORE_BURST {
+                    glib::timeout_future(STORE_PACE).await;
+                }
+                let services = services.clone();
+                let answer = gio::spawn_blocking(move || steam::app(&services, &id)).await;
+                let Some(this) = this.upgrade() else {
+                    return;
+                };
+                if !this.settings.borrow().online.steam {
+                    break;
+                }
+                let app = match answer {
+                    Ok(Ok(app)) => app,
+                    // Not sold anymore, or not in this country: it is still a game
+                    Ok(Err(Failure::NotFound)) => continue,
+                    error => {
+                        eprintln!(
+                            "Steam does not answer: {:?}",
+                            error.map(|answer| answer.err())
+                        );
+                        failures += 1;
+                        if failures == FAILURES {
+                            break;
+                        }
+                        continue;
+                    }
+                };
+                failures = 0;
+                // It may have changed, or be gone, meanwhile
+                let Some(item) = this.find(&game_id) else {
+                    continue;
+                };
+                let game = item.game().clone();
+                if game.developer.is_none() && app.developer.is_some() {
+                    // Having it saved is also what makes this not ask, and not remove, again
+                    if this.update(
+                        &item,
+                        Game {
+                            developer: app.developer,
+                            ..game
+                        },
+                    ) && !app.is_game
+                    {
+                        not_games.push(game_id);
+                    }
+                }
+            }
+            if let Some(this) = this.upgrade() {
+                this.asking_steam.set(false);
+                let removed = this.take_out(&not_games.into_iter().collect(), false);
+                let text = match removed.as_slice() {
+                    [] => return,
+                    [app] => format!("{} removed: it is not a game", app.name),
+                    apps => format!("{} apps that are not games removed", apps.len()),
+                };
+                this.toast_undo(&text, Undo::Remove(removed));
+            }
+        });
+    }
+
+    /// Download the covers the library does not have, or better ones.
+    async fn update_covers(self: &Rc<Self>) {
+        if self.updating_covers.replace(true) {
+            return;
+        }
+        let jobs = self
+            .games
+            .iter::<GameItem>()
+            .flatten()
+            .map(|item| CoverJob { item, image: None })
+            .collect();
+        let (made, failure) = self.make_covers(jobs, true).await;
+        self.updating_covers.set(false);
+        self.toast(&match made {
+            0 => "No covers were updated".into(),
+            1 => "1 cover updated".into(),
+            made => format!("{made} covers updated"),
+        });
+        if let Some(failure) = failure {
+            self.explain_sgdb(&failure);
+        }
+    }
+
+    pub(super) fn explain_sgdb(&self, failure: &Failure) {
+        let (title, text) = match failure {
+            Failure::Denied => (
+                "SteamGridDB Did Not Accept the Key",
+                "Check the API key in Preferences, under Online.",
+            ),
+            _ => (
+                "SteamGridDB Does Not Answer",
+                "Some covers were not downloaded. Check your connection and try again later, with \
+                 Update Covers in Preferences, under Online.",
+            ),
+        };
+        let alert = adw::AlertDialog::new(Some(title), Some(text));
+        alert.add_response("close", "Close");
+        alert.present(Some(&self.window));
+    }
+
+    /// Make covers, a few at a time. With `replace`, also for games that have one, if the user
+    /// prefers the ones of SteamGridDB. Returns how many, and why the downloads stopped.
+    pub(super) async fn make_covers(
+        self: &Rc<Self>,
+        jobs: Vec<CoverJob>,
+        replace: bool,
+    ) -> (usize, Option<Failure>) {
+        let run = Rc::new(CoverRun {
+            waiting: RefCell::new(jobs.into()),
+            ..CoverRun::default()
+        });
+        let workers = [(); COVER_WORKERS].map(|()| {
+            let (this, run) = (Rc::downgrade(self), run.clone());
+            glib::spawn_future_local(async move {
+                loop {
+                    let job = run.waiting.borrow_mut().pop_front();
+                    let (Some(job), Some(this)) = (job, this.upgrade()) else {
+                        break;
+                    };
+                    this.make_cover(job, &run, replace).await;
+                }
+            })
+        });
+        for worker in workers {
+            let _ = worker.await;
+        }
+        (run.made.get(), run.stopped.take())
+    }
+
+    async fn make_cover(self: &Rc<Self>, job: CoverJob, run: &CoverRun, replace: bool) {
+        let game = job.item.game().clone();
+        let online = self.settings.borrow().online.clone();
+        let had = self.covers.exists(&game.game_id);
+        let can_replace = replace && online.uses_sgdb() && online.sgdb_prefer && !game.own_cover;
+        if game.no_cover || (had && !can_replace) {
+            return;
+        }
+        let mut cover = None;
+        // Its own image goes first, unless the user prefers the other
+        for downloads in [online.sgdb_prefer, !online.sgdb_prefer] {
+            cover = if downloads {
+                self.download_cover(&game, run).await
+            } else {
+                self.own_image(&game, job.image.clone()).await
+            };
+            if cover.is_some() {
+                break;
+            }
+        }
+        let Some(cover) = cover else {
+            return;
+        };
+        // The user may have chosen one, deleted it or removed the game meanwhile
+        {
+            let now = job.item.game();
+            let chosen =
+                now.no_cover || now.own_cover || (!had && self.covers.exists(&game.game_id));
+            if chosen || self.games.find(&job.item).is_none() {
+                return;
+            }
+        }
+        match self.covers.install(&game.game_id, Some(cover)) {
+            Ok(()) => run.made.set(run.made.get() + 1),
+            Err(error) => {
+                eprintln!("Couldn't save the cover of {}: {error}", game.game_id);
+                return;
+            }
+        }
+        job.item.changed();
+        if self.details.item().as_ref() == Some(&job.item) {
+            self.details.show(&job.item, &self.covers);
+        }
+    }
+
+    async fn own_image(&self, game: &Game, image: Option<Image>) -> Option<NewCover> {
+        let cover = self
+            .covers
+            .prepare(image?, self.window.scale_factor())
+            .await;
+        cover
+            .inspect_err(|error| eprintln!("No cover for {}: {error}", game.game_id))
+            .ok()
+    }
+
+    async fn download_cover(&self, game: &Game, run: &CoverRun) -> Option<NewCover> {
+        let online = self.settings.borrow().online.clone();
+        if !online.uses_sgdb() || run.stopped.borrow().is_some() {
+            return None;
+        }
+        let request = steamgriddb::Request {
+            key: online.sgdb_key,
+            name: game.name.clone(),
+            steam_id: steam_id(game).map(str::to_owned),
+            animated: online.sgdb_animated,
+        };
+        let scale = self.window.scale_factor();
+        let result = self
+            .covers
+            .download(self.services.clone(), request, scale)
+            .await;
+        match result {
+            Ok(cover) => {
+                run.failures.set(0);
+                return Some(cover);
+            }
+            Err(Failure::NotFound) => run.failures.set(0),
+            Err(Failure::Denied) => {
+                run.stopped.replace(Some(Failure::Denied));
+            }
+            Err(failure) => {
+                eprintln!("No cover for {}: {failure:?}", game.game_id);
+                run.failures.set(run.failures.get() + 1);
+                if run.failures.get() >= FAILURES {
+                    run.stopped.replace(Some(failure));
+                }
+            }
+        }
+        None
+    }
+}
