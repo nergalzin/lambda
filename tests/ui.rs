@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
@@ -11,6 +12,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use common::{pump, wait};
 use gtk::{gdk, graphene};
+use lambda::import::{Places, Source};
 use lambda::library::Library;
 use lambda::settings::Settings;
 use lambda::ui::card::Card;
@@ -39,6 +41,7 @@ fn main() {
     hide_and_remove(&ui, dir.path());
     edit(&ui, dir.path());
     add(&ui, dir.path());
+    import(&ui, dir.path());
     layout(&ui);
     preferences(&app, ui, dir.path());
     println!("ui: ok");
@@ -49,6 +52,14 @@ fn open(app: &adw::Application, root: &Path) -> Rc<MainWindow> {
         app,
         Library::new(root.into()),
         Settings::load(root.join("settings.json")),
+        Places {
+            home: root.join("home"),
+            data: root.join("home/data"),
+            config: root.join("home/config"),
+            system_data: vec![],
+            system_flatpak: root.join("home/flatpak"),
+            programs: vec![],
+        },
     );
     ui.present();
     wait("cards", || !cards(ui.shelf.grid.upcast_ref()).is_empty());
@@ -303,12 +314,161 @@ fn add(ui: &Rc<MainWindow>, root: &Path) {
     assert!(temporary.is_empty(), "{temporary:?}");
 }
 
+fn import(ui: &Rc<MainWindow>, root: &Path) {
+    let before = names(ui);
+    let faugus = root.join("home/data/faugus-launcher");
+    let set = |games: &[&str]| {
+        let games: Vec<_> = games
+            .iter()
+            .map(|id| json!({"gameid": id, "title": id}))
+            .collect();
+        fs::create_dir_all(faugus.join("icons")).unwrap();
+        fs::write(faugus.join("games.json"), json!(games).to_string()).unwrap();
+    };
+    let done = || ui.window.lookup_action("import").unwrap().is_enabled();
+    let import = |title: &str| {
+        action(ui, "import", None);
+        assert!(!done(), "one at a time");
+        wait("the import", done);
+        let shown = || {
+            labels(ui.window.upcast_ref())
+                .iter()
+                .any(|text| text == title)
+        };
+        wait(title, shown);
+    };
+    let has = |name: &str| names(ui).contains(&name.to_owned());
+
+    set(&["Hades", "Celeste"]);
+    picture([90, 60, 160], 256, 256)
+        .save_to_png(faugus.join("icons/Hades.png"))
+        .unwrap();
+    import("2 games imported");
+    assert!(has("Hades") && has("Celeste"));
+    // Its cover is made after it is shown
+    wait("the cover", || {
+        root.join("covers/faugus_Hades.tiff").exists()
+    });
+    // Games of launchers that are not here were left alone
+    assert_eq!(names(ui).len(), before.len() + 2);
+    pump(500);
+    shot(ui, "imported");
+    import("No new games found");
+
+    action(ui, "launch", Some("faugus_Hades"));
+    let played = file(root, "faugus_Hades")["last_played"].clone();
+    set(&["Celeste"]);
+    import("1 game removed");
+    assert!(!has("Hades"));
+    action(ui, "undo", None);
+    assert!(has("Hades"));
+    import("1 game removed");
+    set(&["Hades", "Celeste"]);
+    import("1 game imported");
+    assert_eq!(
+        file(root, "faugus_Hades")["last_played"],
+        played,
+        "it came back as it was"
+    );
+
+    // A cover the user deleted does not come back
+    let editor = ui.editor(&ui.find("faugus_Hades").unwrap());
+    wait("the cover", || editor.remove_cover.is_visible());
+    editor.remove_cover.emit_clicked();
+    editor.apply.emit_clicked();
+    wait("the editor to close", || !editor.dialog.is_mapped());
+    // And neither does a game the user removed
+    action(ui, "remove", Some("faugus_Celeste"));
+    import("No new games found");
+    pump(300);
+    assert!(!root.join("covers/faugus_Hades.tiff").exists());
+    assert!(!has("Celeste"));
+
+    let preferences = ui.preferences();
+    preferences
+        .dialog
+        .set_visible_page(&preferences.import.page);
+    wait("the preferences", || preferences.dialog.is_mapped());
+    pump(500);
+    shot(ui, "import-preferences");
+    let removed = &preferences.import.removed;
+    removed.emit_by_name::<()>("activated", &[]);
+    pump(600);
+    shot(ui, "removed-games");
+    let buttons = preferences.show_removed(ui.removed_games(), {
+        let ui = Rc::downgrade(ui);
+        move |game| ui.upgrade().is_some_and(|ui| ui.restore(game))
+    });
+    assert_eq!(buttons.len(), 1);
+    buttons[0].emit_clicked();
+    assert!(has("Celeste") && !buttons[0].is_sensitive());
+
+    let page = &preferences.import;
+    assert!(
+        !page.set_location(Source::Steam, root.to_owned()),
+        "not a library of Steam"
+    );
+    assert!(page.set_location(Source::Faugus, faugus.clone()));
+    page.automatic.set_active(true);
+    let (_, row) = page
+        .sources
+        .iter()
+        .find(|(source, _)| *source == Source::Heroic)
+        .unwrap();
+    row.downcast_ref::<adw::ExpanderRow>()
+        .unwrap()
+        .set_enable_expansion(false);
+    let saved = Settings::load(root.join("settings.json")).import;
+    assert!(saved.automatic && !saved.is_enabled(Source::Heroic));
+    assert_eq!(saved.locations["faugus"], faugus);
+    page.automatic.set_active(false);
+    preferences.dialog.force_close();
+    wait("the preferences to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+
+    // The launcher is not there anymore: its games stay, and the user is told
+    fs::remove_dir_all(&faugus).unwrap();
+    import("No new games found");
+    assert!(has("Hades") && has("Celeste"));
+    let alert = ui
+        .window
+        .visible_dialog()
+        .and_downcast::<adw::AlertDialog>();
+    let alert = alert.expect("an explanation");
+    pump(400);
+    shot(ui, "import-problem");
+    alert.force_close();
+    wait("the alert to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+}
+
+/// The columns with a card, which can be fewer than the grid is allowed to have.
+fn columns_shown(ui: &Rc<MainWindow>) -> usize {
+    let grid = &ui.shelf.grid;
+    cards(grid.upcast_ref())
+        .iter()
+        .filter(|card| card.is_mapped())
+        .filter_map(|card| card.compute_bounds(grid))
+        .map(|bounds| bounds.x() as i32)
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
 fn layout(ui: &Rc<MainWindow>) {
     action(ui, "sidebar", None);
     pump(400);
     for (width, columns) in [(500, 2), (700, 3), (900, 4), (1170, 5)] {
         ui.window.set_default_size(width, 795);
-        wait("columns to fit", || ui.shelf.grid.max_columns() == columns);
+        wait("columns to fit", || columns_shown(ui) == columns);
+    }
+    // While it slides, the width and the padding change in the same frame
+    for _ in 0..6 {
+        action(ui, "sidebar", None);
+        pump(500);
+        let columns = if ui.split.shows_sidebar() { 4 } else { 5 };
+        assert_eq!(columns_shown(ui), columns);
     }
     ui.window.set_default_size(420, 795);
     wait("a narrow window", || ui.split.is_collapsed());

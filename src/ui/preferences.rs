@@ -1,16 +1,22 @@
 //! The preferences.
 
 use adw::prelude::*;
+use gtk::glib;
+
+use crate::game::Game;
+use crate::platform::{base_source, source_name};
+use crate::ui::import_page::ImportPage;
 
 pub struct Preferences {
     pub dialog: adw::PreferencesDialog,
     pub exit_after_launch: adw::SwitchRow,
     pub cover_launches_game: adw::SwitchRow,
     pub remove_all: adw::ButtonRow,
+    pub import: ImportPage,
 }
 
 impl Preferences {
-    pub fn new() -> Self {
+    pub fn new(import: ImportPage) -> Self {
         let exit_after_launch = adw::SwitchRow::builder()
             .title("Exit After Launching Games")
             .build();
@@ -38,17 +44,60 @@ impl Preferences {
         page.add(&danger);
         let dialog = adw::PreferencesDialog::new();
         dialog.add(&page);
+        dialog.add(&import.page);
         Self {
             dialog,
             exit_after_launch,
             cover_launches_game,
             remove_all,
+            import,
         }
     }
-}
 
-impl Default for Preferences {
-    fn default() -> Self {
-        Self::new()
+    /// Open the list of the games the user removed. `restore` returns whether it worked.
+    pub fn show_removed(
+        &self,
+        games: Vec<Game>,
+        restore: impl Fn(Game) -> bool + Clone + 'static,
+    ) -> Vec<gtk::Button> {
+        let group = adw::PreferencesGroup::new();
+        let mut buttons = Vec::new();
+        if games.is_empty() {
+            group.set_description(Some("There are no removed games"));
+        }
+        for game in games {
+            let row = adw::ActionRow::builder()
+                .title(&game.name)
+                .use_markup(false)
+                .subtitle(source_name(base_source(&game.source)))
+                .build();
+            let button = gtk::Button::builder()
+                .label("Restore")
+                .valign(gtk::Align::Center)
+                .build();
+            button.connect_clicked(glib::clone!(
+                #[weak]
+                row,
+                #[strong]
+                restore,
+                move |button| {
+                    if restore(game.clone()) {
+                        button.set_sensitive(false);
+                        row.set_subtitle("Restored");
+                    }
+                }
+            ));
+            row.add_suffix(&button);
+            group.add(&row);
+            buttons.push(button);
+        }
+        let page = adw::PreferencesPage::new();
+        page.add(&group);
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(&adw::HeaderBar::new());
+        view.set_content(Some(&page));
+        self.dialog
+            .push_subpage(&adw::NavigationPage::new(&view, "Removed Games"));
+        buttons
     }
 }

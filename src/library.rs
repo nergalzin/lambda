@@ -58,15 +58,25 @@ impl Library {
     fn copy_from(&self, source: &Path) -> io::Result<()> {
         // The games go last and by a rename: if the copy is interrupted there
         // is no games folder, so the next run starts it again
-        copy_files(&source.join("covers"), &self.covers_dir())?;
+        copy_files(&source.join("covers"), &self.covers_dir(), |_| true)?;
         let partial = tempfile::tempdir_in(&self.root)?;
-        copy_files(&source.join("games"), partial.path())?;
+        // There a removed game comes back with the next import; here it would not
+        let is_kept = |path: &Path| read_game(path).map_or(true, |game| !game.removed);
+        copy_files(&source.join("games"), partial.path(), is_kept)?;
         fs::rename(partial.path(), self.games_dir())
     }
 
-    /// Every game that can be shown. A bad file only costs its own game, and
-    /// nothing is ever deleted here.
+    /// Every game that can be shown.
     pub fn load(&self) -> Vec<Game> {
+        self.load_all()
+            .into_iter()
+            .filter(Game::is_listed)
+            .collect()
+    }
+
+    /// Every game with a file, removed ones included. A bad file only costs its
+    /// own game, and nothing is ever deleted here.
+    pub fn load_all(&self) -> Vec<Game> {
         let Ok(entries) = fs::read_dir(self.games_dir()) else {
             return Vec::new();
         };
@@ -81,7 +91,6 @@ impl Library {
                     None
                 }
             })
-            .filter(Game::is_listed)
             .collect()
     }
 
@@ -154,14 +163,14 @@ fn read_game(path: &Path) -> Result<Game, String> {
     Ok(game)
 }
 
-fn copy_files(from: &Path, to: &Path) -> io::Result<()> {
+fn copy_files(from: &Path, to: &Path, is_kept: impl Fn(&Path) -> bool) -> io::Result<()> {
     fs::create_dir_all(to)?;
     if !from.is_dir() {
         return Ok(());
     }
     for entry in fs::read_dir(from)? {
         let entry = entry?;
-        if entry.file_type()?.is_file() {
+        if entry.file_type()?.is_file() && is_kept(&entry.path()) {
             fs::copy(entry.path(), to.join(entry.file_name()))?;
         }
     }

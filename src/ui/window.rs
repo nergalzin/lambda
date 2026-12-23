@@ -1,7 +1,7 @@
 //! The main window: it owns the games and everything that changes them.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -10,12 +10,14 @@ use gtk::{gio, glib};
 
 use crate::covers::Covers;
 use crate::game::Game;
+use crate::import::{self, Image, Places, Plan, Scan, Source};
 use crate::library::Library;
-use crate::platform::{base_source, client_command, platform};
+use crate::platform::{badge, base_source, client_command};
 use crate::query::SortMode;
 use crate::settings::Settings;
 use crate::ui::details::Details;
 use crate::ui::editor::{CoverChange, Edit, Editor};
+use crate::ui::import_page::ImportPage;
 use crate::ui::item::GameItem;
 use crate::ui::preferences::Preferences;
 use crate::ui::shelf::{Shelf, sorted};
@@ -27,7 +29,16 @@ enum Undo {
     /// The game was hidden or shown
     Hide(String),
     Remove(Vec<Game>),
+    Import {
+        added: HashSet<String>,
+        /// Games that had been missing
+        back: HashSet<String>,
+        gone: Vec<Game>,
+    },
 }
+
+/// How many covers an import makes at the same time.
+const COVER_WORKERS: usize = 4;
 
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
@@ -51,10 +62,16 @@ pub struct MainWindow {
     /// What can be undone, the last one at the end, each with its toast
     undo: RefCell<Vec<(adw::Toast, Undo)>>,
     settings: RefCell<Settings>,
+    places: Places,
 }
 
 impl MainWindow {
-    pub fn new(app: &adw::Application, library: Library, settings: Settings) -> Rc<Self> {
+    pub fn new(
+        app: &adw::Application,
+        library: Library,
+        settings: Settings,
+        places: Places,
+    ) -> Rc<Self> {
         super::load_resources();
 
         let covers = Rc::new(Covers::new(library.covers_dir()));
@@ -84,10 +101,10 @@ impl MainWindow {
         let sorted = sorted(&games, &sorter);
         let source = Rc::new(RefCell::new(None::<String>));
 
-        let add = gtk::Button::builder()
-            .label("Add Game")
+        let import = gtk::Button::builder()
+            .label("Import")
             .halign(gtk::Align::Center)
-            .action_name("win.add")
+            .action_name("win.import")
             .css_classes(["pill", "suggested-action"])
             .build();
         let shelf = Shelf::new(
@@ -109,8 +126,8 @@ impl MainWindow {
             &adw::StatusPage::builder()
                 .icon_name("applications-games-symbolic")
                 .title("No Games")
-                .description("Use the + button to add games")
-                .child(&add)
+                .description("Import them from your launchers, or add them with the + button")
+                .child(&import)
                 .build(),
         );
         let hidden_shelf = Shelf::new(
@@ -149,10 +166,10 @@ impl MainWindow {
             .build();
         shelf.header.pack_start(&show_sidebar);
         shelf.header.pack_start(
-            &gtk::Button::builder()
+            &gtk::MenuButton::builder()
                 .icon_name("list-add-symbolic")
-                .tooltip_text("Add Game")
-                .action_name("win.add")
+                .tooltip_text("Add Games")
+                .menu_model(&add_menu())
                 .build(),
         );
 
@@ -203,6 +220,7 @@ impl MainWindow {
             source,
             undo: RefCell::default(),
             settings: RefCell::new(settings),
+            places,
         });
         this.connect();
         this.add_actions(app);
@@ -210,9 +228,12 @@ impl MainWindow {
         this
     }
 
-    pub fn present(&self) {
+    pub fn present(self: &Rc<Self>) {
         self.window.present();
         self.shelf.grid.grab_focus();
+        if self.settings.borrow().import.automatic {
+            self.import(true);
+        }
     }
 
     fn connect(self: &Rc<Self>) {
@@ -329,6 +350,7 @@ impl MainWindow {
             simple("add", |this| {
                 this.add();
             }),
+            simple("import", |this| this.import(false)),
             simple("undo", |this| {
                 let last = this.undo.borrow_mut().pop();
                 if let Some((toast, undo)) = last {
@@ -363,6 +385,7 @@ impl MainWindow {
         for (action, keys) in [
             ("win.search", &["<primary>f"][..]),
             ("win.add", &["<primary>n"]),
+            ("win.import", &["<primary>i"]),
             ("win.sidebar", &["F9"]),
             ("win.show-hidden", &["<primary>h"]),
             ("win.preferences", &["<primary>comma"]),
@@ -454,9 +477,7 @@ impl MainWindow {
         let Some(command) = client_command(&game) else {
             return;
         };
-        let name = platform(&game.source)
-            .and_then(|p| p.client)
-            .map_or("", |client| client.name);
+        let name = badge(&game).map_or("", |badge| badge.client.name);
         match launch::run(&command, &glib::home_dir()) {
             Ok(()) => self.toast(&format!("Opening {name}…")),
             Err(error) => self.toast(&format!("Couldn't open {name}: {error}")),
@@ -483,51 +504,73 @@ impl MainWindow {
 
     fn remove(self: &Rc<Self>, item: &GameItem) {
         let name = item.game().name.clone();
-        let removed = self.remove_items(std::slice::from_ref(item));
+        let removed = self.take_out(&HashSet::from([item.id()]), false);
         if !removed.is_empty() {
             self.toast_undo(&format!("{name} removed"), Undo::Remove(removed));
         }
     }
 
     fn remove_all(self: &Rc<Self>) {
-        let items: Vec<_> = self.games.iter::<GameItem>().flatten().collect();
-        let removed = self.remove_items(&items);
+        let ids = self
+            .games
+            .iter::<GameItem>()
+            .flatten()
+            .map(|item| item.id())
+            .collect();
+        let removed = self.take_out(&ids, false);
         if !removed.is_empty() {
             self.toast_undo("All games removed", Undo::Remove(removed));
         }
     }
 
-    /// Removed games keep their files, marked as removed, so it can be undone.
-    fn remove_items(&self, items: &[GameItem]) -> Vec<Game> {
+    /// Remove games from the library. Their files stay, marked as removed, so that it can be
+    /// undone. `missing` ones come back when an import finds them again.
+    fn take_out(&self, ids: &HashSet<String>, missing: bool) -> Vec<Game> {
         let mut removed = Vec::new();
-        let kept: Vec<_> = self
-            .games
-            .iter::<GameItem>()
-            .flatten()
-            .filter(|item| {
-                if !items.contains(item) {
-                    return true;
-                }
-                let mut game = item.game().clone();
-                game.removed = true;
-                let saved = self.save(&game);
-                if saved {
-                    removed.push(game);
-                }
-                !saved
-            })
-            .collect();
-        if let [item] = items {
-            // One game must not disturb the scroll position and the focus
-            if let (Some(position), false) = (self.games.find(item), removed.is_empty()) {
-                self.games.remove(position);
+        for position in (0..self.games.n_items()).rev() {
+            let Some(item) = self.games.item(position).and_downcast::<GameItem>() else {
+                continue;
+            };
+            if !ids.contains(&item.game().game_id) {
+                continue;
             }
-        } else {
-            self.games.splice(0, self.games.n_items(), &kept);
+            let game = Game {
+                removed: true,
+                missing,
+                ..item.game().clone()
+            };
+            if self.save(&game) {
+                self.games.remove(position);
+                removed.push(game);
+            }
         }
         self.update_sidebar();
-        self.leave_details();
+        if self
+            .details
+            .item()
+            .is_some_and(|item| ids.contains(&item.game().game_id))
+        {
+            self.leave_details();
+        }
         removed
+    }
+
+    /// Return removed games to the library, and how many could be saved.
+    fn put_back(&self, games: Vec<Game>) -> usize {
+        let items: Vec<_> = games
+            .into_iter()
+            .filter_map(|game| {
+                let game = Game {
+                    removed: false,
+                    missing: false,
+                    ..game
+                };
+                self.save(&game).then(|| GameItem::new(game))
+            })
+            .collect();
+        self.games.extend_from_slice(&items);
+        self.update_sidebar();
+        items.len()
     }
 
     fn take_back(&self, undo: Undo) {
@@ -538,16 +581,170 @@ impl MainWindow {
                 }
             }
             Undo::Remove(games) => {
-                let restored: Vec<_> = games
-                    .into_iter()
-                    .filter_map(|mut game| {
-                        game.removed = false;
-                        self.save(&game).then(|| GameItem::new(game))
-                    })
-                    .collect();
-                self.games.extend_from_slice(&restored);
-                self.update_sidebar();
+                self.put_back(games);
             }
+            Undo::Import { added, back, gone } => {
+                self.take_out(&added, false);
+                self.take_out(&back, true);
+                self.put_back(gone);
+            }
+        }
+    }
+
+    // Importing
+
+    /// Look for games in the other launchers. An automatic import only speaks when it changes
+    /// something.
+    fn import(self: &Rc<Self>, automatic: bool) {
+        let Some(action) = self
+            .window
+            .lookup_action("import")
+            .and_downcast::<gio::SimpleAction>()
+        else {
+            return;
+        };
+        if !action.is_enabled() {
+            return;
+        }
+        action.set_enabled(false);
+        if !automatic {
+            self.toast("Looking for games…");
+        }
+
+        let settings = Rc::new(self.settings.borrow().import.clone());
+        let date = now();
+        let readers = Source::ALL.map(|source| {
+            let (settings, places) = ((*settings).clone(), self.places.clone());
+            gio::spawn_blocking(move || import::scan(source, &settings, &places, date))
+        });
+        let this = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let mut scans = Vec::new();
+            for (source, reader) in Source::ALL.into_iter().zip(readers) {
+                scans.push(reader.await.unwrap_or_else(|_| Scan {
+                    problems: vec![format!("{}: unexpected error", source.id())],
+                    ..Scan::default()
+                }));
+            }
+            if let Some(this) = this.upgrade() {
+                this.finish_import(scans, automatic, settings.remove_missing);
+                action.set_enabled(true);
+            }
+        });
+    }
+
+    fn finish_import(self: &Rc<Self>, scans: Vec<Scan>, automatic: bool, remove_missing: bool) {
+        let problems: Vec<_> = scans
+            .iter()
+            .flat_map(|scan| scan.problems.clone())
+            .collect();
+        let images: Vec<_> = scans
+            .iter()
+            .flat_map(|scan| &scan.found)
+            .filter_map(|found| Some((found.game.game_id.clone(), found.image.clone()?)))
+            .collect();
+
+        let Plan {
+            add,
+            back,
+            gone,
+            learn,
+        } = import::plan(scans, self.library.load_all(), remove_missing);
+        let ids = |games: &[Game]| -> HashSet<_> {
+            games.iter().map(|game| game.game_id.clone()).collect()
+        };
+        let add: Vec<_> = add.into_iter().map(|found| found.game).collect();
+        let (added, returned) = (ids(&add), ids(&back));
+        let imported = self.put_back(add) + self.put_back(back);
+        let gone = self.take_out(&ids(&gone), true);
+        for game in learn {
+            if let Some(item) = self.find(&game.game_id) {
+                self.update(&item, game);
+            }
+        }
+        self.make_covers(images);
+
+        let games = |count| if count == 1 { "game" } else { "games" };
+        let summary = match (imported, gone.len()) {
+            (0, 0) => None,
+            (0, gone) => Some(format!("{gone} {} removed", games(gone))),
+            (new, 0) => Some(format!("{new} {} imported", games(new))),
+            (new, gone) => Some(format!("{new} {} imported, {gone} removed", games(new))),
+        };
+        match summary {
+            Some(text) => {
+                self.toast_undo(
+                    &text,
+                    Undo::Import {
+                        added,
+                        back: returned,
+                        gone,
+                    },
+                );
+            }
+            None if !automatic => self.toast("No new games found"),
+            None => {}
+        }
+        for problem in &problems {
+            eprintln!("{problem}");
+        }
+        if !automatic && !problems.is_empty() {
+            let alert = adw::AlertDialog::new(
+                Some("Some Games Could Not Be Read"),
+                Some(&format!(
+                    "{}\n\nThe games you already had from there were not changed.",
+                    problems.join("\n")
+                )),
+            );
+            alert.add_response("close", "Close");
+            alert.present(Some(&self.window));
+        }
+    }
+
+    /// Make the covers of the games that have none, a few at a time.
+    fn make_covers(self: &Rc<Self>, images: Vec<(String, Image)>) {
+        let items: HashMap<_, _> = self
+            .games
+            .iter::<GameItem>()
+            .flatten()
+            .map(|item| (item.id(), item))
+            .collect();
+        let waiting: VecDeque<_> = images
+            .into_iter()
+            .filter_map(|(id, image)| Some((items.get(&id)?.clone(), id, image)))
+            .filter(|(item, id, _)| !item.game().no_cover && !self.covers.exists(id))
+            .collect();
+        let waiting = Rc::new(RefCell::new(waiting));
+        let scale = self.window.scale_factor();
+        for _ in 0..COVER_WORKERS {
+            let (waiting, this) = (waiting.clone(), Rc::downgrade(self));
+            let covers = self.covers.clone();
+            glib::spawn_future_local(async move {
+                loop {
+                    let next = waiting.borrow_mut().pop_front();
+                    let Some((item, id, image)) = next else {
+                        break;
+                    };
+                    let cover = covers.prepare(image, scale).await;
+                    let Some(this) = this.upgrade() else {
+                        break;
+                    };
+                    // The user may have chosen one meanwhile
+                    if covers.exists(&id) || item.game().no_cover {
+                        continue;
+                    }
+                    match cover {
+                        Ok(cover) => match covers.install(&id, Some(cover)) {
+                            Ok(()) => item.changed(),
+                            Err(error) => eprintln!("Couldn't save the cover of {id}: {error}"),
+                        },
+                        Err(error) => eprintln!("No cover for {id}: {error}"),
+                    }
+                    if this.details.item().as_ref() == Some(&item) {
+                        this.details.show(&item, &covers);
+                    }
+                }
+            });
         }
     }
 
@@ -563,7 +760,13 @@ impl MainWindow {
                 #[upgrade_or]
                 false,
                 move |edit| {
-                    let item = GameItem::new(Game::added_by_hand(this.library.new_id(), now()));
+                    let item = GameItem::new(Game::new(
+                        this.library.new_id(),
+                        "imported",
+                        "",
+                        String::new(),
+                        now(),
+                    ));
                     if !this.apply(&item, edit) {
                         return false;
                     }
@@ -612,8 +815,14 @@ impl MainWindow {
         // The cover first: `update` shows the game again, with the new one
         let cover = match edit.cover {
             CoverChange::Keep => Ok(()),
-            CoverChange::Remove => self.covers.install(&id, None),
-            CoverChange::Replace(cover) => self.covers.install(&id, Some(cover)),
+            CoverChange::Remove => {
+                game.no_cover = true;
+                self.covers.install(&id, None)
+            }
+            CoverChange::Replace(cover) => {
+                game.no_cover = false;
+                self.covers.install(&id, Some(cover))
+            }
         };
         if let Err(error) = cover {
             self.toast(&format!(
@@ -624,9 +833,55 @@ impl MainWindow {
         self.update(item, game)
     }
 
-    pub fn preferences(self: &Rc<Self>) -> Preferences {
-        let preferences = Preferences::new();
+    /// The games the user removed, by name.
+    pub fn removed_games(&self) -> Vec<Game> {
+        let mut games = self.library.load_all();
+        games.retain(|game| game.removed && !game.missing && !game.blacklisted);
+        games.sort_by_key(|game| game.name.to_lowercase());
+        games
+    }
+
+    pub fn restore(&self, game: Game) -> bool {
+        self.put_back(vec![game]) == 1
+    }
+
+    pub fn preferences(self: &Rc<Self>) -> Rc<Preferences> {
         let settings = self.settings.borrow().clone();
+        let import = ImportPage::new(
+            settings.import.clone(),
+            self.places.clone(),
+            glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |import| {
+                    this.settings.borrow_mut().import = import;
+                    this.save_settings();
+                }
+            ),
+        );
+        let preferences = Rc::new(Preferences::new(import));
+        let removed = &preferences.import.removed;
+        removed.connect_activated(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak]
+            preferences,
+            move |_| {
+                let restore = glib::clone!(
+                    #[weak]
+                    this,
+                    #[upgrade_or]
+                    false,
+                    move |game| this.restore(game)
+                );
+                preferences.show_removed(this.removed_games(), restore);
+            }
+        ));
+        // The dialog owns its state until it closes
+        let owner = RefCell::new(Some(preferences.clone()));
+        preferences.dialog.connect_closed(move |_| {
+            owner.take();
+        });
         preferences
             .exit_after_launch
             .set_active(settings.exit_after_launch);
@@ -769,6 +1024,13 @@ pub(super) fn main_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     menu.append_section(None, &library);
     menu.append_section(None, &app);
+    menu
+}
+
+fn add_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    menu.append(Some("Add Game"), Some("win.add"));
+    menu.append(Some("Import"), Some("win.import"));
     menu
 }
 

@@ -10,7 +10,7 @@ use gtk::{gio, glib, pango};
 
 use crate::artwork::COVER;
 use crate::covers::Covers;
-use crate::platform::platform;
+use crate::platform::{Icon, badge};
 use crate::ui::item::GameItem;
 
 mod imp {
@@ -227,14 +227,16 @@ impl Card {
             button.set_action_name(Some(action));
         }
 
-        let badge = platform(&game.source).and_then(|p| Some((p.icon, p.client?.name)));
+        let badge = badge(&game);
         imp.platform.set_visible(badge.is_some());
-        if let Some((icon, client)) = badge {
-            imp.platform.set_icon_name(icon);
-            imp.platform
-                .set_tooltip_text(Some(&format!("Open {client}")));
+        if let Some(badge) = badge {
+            let tooltip = format!("Open {}", badge.client.name);
+            imp.platform.set_tooltip_text(Some(&tooltip));
+            imp.platform.set_child(Some(&match badge.icon {
+                Icon::Named(name) => gtk::Image::from_icon_name(name),
+                Icon::Resource(path) => gtk::Image::from_resource(&path),
+            }));
         }
-
         let generation = imp.generation.get() + 1;
         imp.generation.set(generation);
         let covers = imp.covers.get().expect("set by new()").clone();
@@ -280,9 +282,12 @@ impl Card {
         section.append_item(&entry("Remove", "win.remove"));
         let menu = gio::Menu::new();
         menu.append_section(None, &section);
-        if let Some(client) = platform(&game.source).and_then(|platform| platform.client) {
+        if let Some(badge) = badge(&game) {
             let section = gio::Menu::new();
-            section.append_item(&entry(&format!("Open {}", client.name), "win.open-client"));
+            section.append_item(&entry(
+                &format!("Open {}", badge.client.name),
+                "win.open-client",
+            ));
             menu.append_section(None, &section);
         }
         Some(menu)

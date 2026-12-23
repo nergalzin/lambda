@@ -6,6 +6,8 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
+use crate::import::ImportSettings;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -19,6 +21,7 @@ pub struct Settings {
     pub exit_after_launch: bool,
     /// Swaps what a card and its button do: play and show the details.
     pub cover_launches_game: bool,
+    pub import: ImportSettings,
 }
 
 impl Default for Settings {
@@ -32,6 +35,7 @@ impl Default for Settings {
             show_sidebar: false,
             exit_after_launch: false,
             cover_launches_game: false,
+            import: ImportSettings::default(),
         }
     }
 }

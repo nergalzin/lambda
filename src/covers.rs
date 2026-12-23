@@ -9,6 +9,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::artwork::{self, Backdrop, NewCover};
+use crate::import::Image;
 
 const EXTENSIONS: [&str; 2] = ["gif", "tiff"];
 
@@ -28,8 +29,8 @@ struct Cache {
     entries: HashMap<String, (Option<gdk::Texture>, u64)>,
     bytes: usize,
     clock: u64,
-    /// Grows when a cover changes, to notice that one decoded meanwhile is old
-    changes: u64,
+    /// How many times each cover changed, to notice that one decoded meanwhile is old
+    changes: HashMap<String, u32>,
 }
 
 impl Covers {
@@ -53,11 +54,11 @@ impl Covers {
 
     pub async fn load(&self, game_id: &str) -> Option<gdk::Texture> {
         loop {
-            let changes = self.cache.borrow().changes;
+            let changes = self.cache.borrow().changes.get(game_id).copied();
             let (folder, id) = (self.folder.clone(), game_id.to_owned());
             let decoded = gio::spawn_blocking(move || decode(&folder, &id)).await;
             let mut cache = self.cache.borrow_mut();
-            if cache.changes == changes {
+            if cache.changes.get(game_id).copied() == changes {
                 let texture = decoded.ok().flatten();
                 cache.insert(game_id, texture.clone(), CACHE_LIMIT);
                 return texture;
@@ -72,11 +73,15 @@ impl Covers {
     }
 
     /// Make a cover from an image, to be installed or dropped.
-    pub async fn prepare(&self, image: PathBuf, scale: i32) -> Result<NewCover, String> {
+    pub async fn prepare(&self, image: Image, scale: i32) -> Result<NewCover, String> {
         let folder = self.folder.clone();
         gio::spawn_blocking(move || artwork::prepare(&image, &folder, scale))
             .await
             .unwrap_or_else(|_| Err("the image could not be processed".into()))
+    }
+
+    pub fn exists(&self, game_id: &str) -> bool {
+        find(&self.folder, game_id).is_some()
     }
 
     /// Replace the cover of a game, or remove it.
@@ -87,7 +92,7 @@ impl Covers {
             cover.file.persist(path(cover.extension))?;
         }
         let mut cache = self.cache.borrow_mut();
-        cache.changes += 1;
+        *cache.changes.entry(game_id.to_owned()).or_default() += 1;
         cache.remove(game_id);
         for extension in EXTENSIONS
             .into_iter()

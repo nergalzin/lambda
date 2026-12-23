@@ -9,7 +9,7 @@ use gtk::{gio, glib, pango};
 use crate::artwork::{Backdrop, COVER};
 use crate::covers::Covers;
 use crate::dates;
-use crate::platform::platform;
+use crate::platform::{Icon, badge};
 use crate::ui::item::GameItem;
 
 const WEB_SEARCHES: [(&str, &str); 6] = [
@@ -134,7 +134,12 @@ impl Details {
             .margin_start(24)
             .margin_end(24)
             .build();
-        content.append(&cover);
+        // The image must not make it bigger
+        let cover_frame = adw::Clamp::builder()
+            .maximum_size(COVER.0)
+            .child(&cover)
+            .build();
+        content.append(&cover_frame);
         content.append(&text);
 
         let view = adw::ToolbarView::new();
@@ -254,12 +259,16 @@ impl Details {
         self.hide.set_icon_name(icon);
         self.hide.set_tooltip_text(Some(tooltip));
 
-        let badge = platform(&game.source).and_then(|p| Some((p.icon, p.client?.name)));
+        let badge = badge(&game);
         self.client.set_visible(badge.is_some());
-        if let Some((icon, client)) = badge {
-            self.client.set_icon_name(icon);
-            self.client
-                .set_tooltip_text(Some(&format!("Open {client}")));
+        if let Some(badge) = badge {
+            self.client.set_icon_name(match badge.icon {
+                Icon::Named(name) => name,
+                // The consoles are white, for the dark badges of the covers
+                Icon::Resource(_) => "applications-games-symbolic",
+            });
+            let tooltip = format!("Open {}", badge.client.name);
+            self.client.set_tooltip_text(Some(&tooltip));
         }
         self.load_images(game.game_id.clone(), covers.clone());
     }

@@ -4,10 +4,11 @@ use std::time::{Duration, Instant};
 
 use gtk::glib::DateTime;
 use lambda::dates;
+use lambda::emulators;
 use lambda::game::Game;
 use lambda::launch;
 use lambda::library::Library;
-use lambda::platform::{self, client_command};
+use lambda::platform::{self, Icon, badge, client_command};
 use lambda::query::{Keys, SortMode};
 use lambda::settings::Settings;
 use serde_json::{Value, json};
@@ -98,13 +99,18 @@ fn first_run_copies_the_old_library_once_and_leaves_it_alone() {
     let dir = tempfile::tempdir().unwrap();
     let (old, new) = (dir.path().join("cartridges"), dir.path().join("lambda"));
     write(&old, "ok.json", VALID);
+    write(
+        &old,
+        "gone.json",
+        &VALID.replace("}", r#","removed":true}"#),
+    );
     fs::create_dir_all(old.join("covers")).unwrap();
     fs::write(old.join("covers/ok.tiff"), "cover").unwrap();
     let candidates = [dir.path().join("missing"), old.clone()];
 
     let library = Library::new(new.clone());
     library.adopt_first_run(&candidates);
-    assert_eq!(library.load().len(), 1);
+    assert_eq!(library.load_all().len(), 1, "removed games are not copied");
     assert_eq!(
         fs::read_to_string(new.join("covers/ok.tiff")).unwrap(),
         "cover"
@@ -243,12 +249,21 @@ fn dates_are_told_by_the_calendar() {
 
 #[test]
 fn platforms_and_their_apps() {
-    let icon = |source| platform::platform(source).map(|platform| platform.icon);
+    let icon = |source| match badge(&game(json!({"source": source})))?.icon {
+        Icon::Named(name) => Some(name),
+        Icon::Resource(_) => None,
+    };
     assert_eq!(icon("heroic_gog"), Some("gog-source-symbolic"));
     assert_eq!(icon("heroic_epic"), Some("epic-source-symbolic"));
     assert_eq!(icon("lutris_wine"), Some("lutris-source-symbolic"));
     assert_eq!(icon("desktop"), None);
     assert_eq!(platform::base_source("heroic_gog"), "heroic");
+
+    // The console of an emulator goes before the source
+    let emulated = game(json!({"source": "desktop", "emulator": "pcsx2", "console": "ps2"}));
+    let badge = badge(&emulated).unwrap();
+    assert_eq!(badge.client.name, "PCSX2");
+    assert!(matches!(badge.icon, Icon::Resource(path) if path.ends_with("playstation.svg")));
 
     let command = |id, source| client_command(&game(json!({"game_id": id, "source": source})));
     assert_eq!(
@@ -263,4 +278,39 @@ fn platforms_and_their_apps() {
     );
     assert_eq!(command("legendary_x", "legendary"), None);
     assert_eq!(command("imported_1", "imported"), None);
+}
+
+#[test]
+fn emulators_are_recognized_behind_wrappers() {
+    let detect = |command| emulators::detect(command).map(|found| (found.id, found.console));
+    for (command, expected) in [
+        (
+            "mangohud pcsx2-qt -fullscreen '/games/GT4.iso'",
+            ("pcsx2", "ps2"),
+        ),
+        (
+            "/usr/bin/dolphin-emu --exec=game.iso",
+            ("dolphin", "gamecube"),
+        ),
+        (
+            "flatpak run --branch=stable org.ppsspp.PPSSPP game.iso",
+            ("ppsspp", "psp"),
+        ),
+        (
+            "env MANGOHUD=1 gamemoderun yuzu game.nsp",
+            ("yuzu", "switch"),
+        ),
+        ("melonDS rom.nds", ("melonds", "nds")),
+    ] {
+        assert_eq!(detect(command), Some(expected), "{command}");
+    }
+    for command in [
+        "launcher /roms/game.iso pcsx2",
+        "\"unterminated",
+        "",
+        "flatpak run",
+        "env",
+    ] {
+        assert_eq!(detect(command), None, "{command}");
+    }
 }

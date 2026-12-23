@@ -25,6 +25,18 @@ pub struct Game {
     pub removed: bool,
     #[serde(default)]
     pub blacklisted: bool,
+    /// Removed by an import because its launcher does not have it anymore, not
+    /// by the user: it comes back when it is installed again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+    /// The user deleted the cover: imports don't bring it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_cover: bool,
+    /// The emulator that runs the game and its console (see `emulators`).
+    #[serde(default)]
+    pub emulator: Option<String>,
+    #[serde(default)]
+    pub console: Option<String>,
     #[serde(default)]
     pub version: f64,
     /// Keys this version does not use, written back untouched.
@@ -33,19 +45,22 @@ pub struct Game {
 }
 
 impl Game {
-    /// A game added by hand.
-    pub fn added_by_hand(game_id: String, added: i64) -> Self {
+    pub fn new(game_id: String, source: &str, name: &str, executable: String, added: i64) -> Self {
         Self {
             game_id,
-            source: "imported".into(),
-            name: String::new(),
-            executable: String::new(),
+            source: source.into(),
+            name: name.into(),
+            executable,
             developer: None,
             added,
             last_played: 0,
             hidden: false,
             removed: false,
             blacklisted: false,
+            missing: false,
+            no_cover: false,
+            emulator: None,
+            console: None,
             version: SPEC_VERSION,
             extra: Map::new(),
         }

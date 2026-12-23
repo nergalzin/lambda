@@ -7,20 +7,28 @@ use std::path::{Path, PathBuf};
 
 use gtk::glib;
 
+use crate::emulators;
 use crate::game::Game;
 
 #[derive(Debug, PartialEq)]
 pub struct Client {
     pub name: &'static str,
-    command: &'static str,
-    flatpak: &'static str,
+    pub command: &'static str,
+    pub flatpak: &'static str,
 }
 
 #[derive(Debug, PartialEq)]
-pub struct Platform {
-    pub icon: &'static str,
-    /// `None` when there is no app with a window to open.
-    pub client: Option<&'static Client>,
+pub enum Icon {
+    Named(&'static str),
+    Resource(String),
+}
+
+/// What the cover of a game shows about where it comes from.
+#[derive(Debug, PartialEq)]
+pub struct Badge {
+    pub icon: Icon,
+    /// The app the badge opens.
+    pub client: &'static Client,
 }
 
 const fn client(name: &'static str, command: &'static str, flatpak: &'static str) -> Client {
@@ -75,27 +83,38 @@ pub fn source_icon(base: &str) -> String {
     }
 }
 
-pub fn platform(source: &str) -> Option<Platform> {
-    let (icon, client) = match source.split_once('_').unwrap_or((source, "")) {
-        ("steam", _) => ("steam-source-symbolic", Some(&STEAM)),
-        ("lutris", _) => ("lutris-source-symbolic", Some(&LUTRIS)),
-        ("faugus", _) => ("faugus-source-symbolic", Some(&FAUGUS)),
-        ("bottles", _) => ("bottles-source-symbolic", Some(&BOTTLES)),
-        ("itch", _) => ("itch-source-symbolic", Some(&ITCH)),
-        ("retroarch", _) => ("retroarch-source-symbolic", Some(&RETROARCH)),
-        ("heroic", "epic" | "legendary") => ("epic-source-symbolic", Some(&HEROIC)),
-        ("heroic", "gog") => ("gog-source-symbolic", Some(&HEROIC)),
-        ("heroic", "amazon" | "nile") => ("amazon-source-symbolic", Some(&HEROIC)),
-        ("heroic", _) => ("heroic-source-symbolic", Some(&HEROIC)),
-        ("legendary", _) => ("epic-source-symbolic", None),
+/// The badge of a game: the console of its emulator, or its store. `None` when there is no
+/// app with a window to open.
+pub fn badge(game: &Game) -> Option<Badge> {
+    if let Some(emulator) = game.emulator.as_deref().and_then(emulators::by_id) {
+        let icon = game.console.as_deref().and_then(emulators::console_icon);
+        return Some(Badge {
+            icon: icon.map_or(Icon::Named("applications-games-symbolic"), Icon::Resource),
+            client: &emulator.client,
+        });
+    }
+    let (icon, client) = match game.source.split_once('_').unwrap_or((&game.source, "")) {
+        ("steam", _) => ("steam-source-symbolic", &STEAM),
+        ("lutris", _) => ("lutris-source-symbolic", &LUTRIS),
+        ("faugus", _) => ("faugus-source-symbolic", &FAUGUS),
+        ("bottles", _) => ("bottles-source-symbolic", &BOTTLES),
+        ("itch", _) => ("itch-source-symbolic", &ITCH),
+        ("retroarch", _) => ("retroarch-source-symbolic", &RETROARCH),
+        ("heroic", "epic" | "legendary") => ("epic-source-symbolic", &HEROIC),
+        ("heroic", "gog") => ("gog-source-symbolic", &HEROIC),
+        ("heroic", "amazon" | "nile") => ("amazon-source-symbolic", &HEROIC),
+        ("heroic", _) => ("heroic-source-symbolic", &HEROIC),
         _ => return None,
     };
-    Some(Platform { icon, client })
+    Some(Badge {
+        icon: Icon::Named(icon),
+        client,
+    })
 }
 
 /// The command that opens the app a game came from (for Steam, on the page of the game).
 pub fn client_command(game: &Game) -> Option<String> {
-    let client = platform(&game.source)?.client?;
+    let client = badge(game)?.client;
     if client == &STEAM
         && let Some(id) = game.game_id.strip_prefix("steam_")
         && !id.is_empty()

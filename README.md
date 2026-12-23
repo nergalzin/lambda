@@ -4,8 +4,8 @@ A game launcher for Linux, written in Rust with GTK 4 and libadwaita. It is the 
 [Gamerdeck](https://github.com/nergalzin/gamerdeck), a fork of
 [Cartridges](https://apps.gnome.org/Cartridges/) by kramo.
 
-**Early development.** It opens an existing library, and adds, edits, hides, removes and launches
-games. It cannot import games from Steam and the other launchers yet.
+**Early development.** It imports the games of your launchers, and adds, edits, hides, removes and
+launches them. It does not download covers or game data yet.
 
 ## Run it
 
@@ -32,7 +32,8 @@ here. To copy it again, close Lambda and delete that folder.
 |---|---|
 | Ctrl+F | Search |
 | Ctrl+N | Add a game |
-| Ctrl+Z | Undo hiding or removing |
+| Ctrl+I | Import games |
+| Ctrl+Z | Undo an import, hiding or removing |
 | Ctrl+H | Show the hidden games |
 | F9 | Show or hide the list of sources |
 | Delete | Remove the game of the page |
@@ -40,6 +41,19 @@ here. To copy it again, close Lambda and delete that folder.
 | Ctrl+Q | Quit |
 
 Removing a game only marks its file as removed (`"removed": true`); the file and the cover stay.
+
+## Import games
+
+Use the + button, then Import. Lambda reads Steam, Lutris, Faugus, Heroic, Bottles, itch, Legendary,
+RetroArch, Flatpak games and the desktop entries of the system. It never changes their files.
+Launchers, tools, emulators and runtimes like Proton are left out.
+
+In Preferences, under Import, you can turn each source off, choose where its library is, and import
+every time Lambda starts.
+
+- A game you uninstalled leaves the library, and comes back as it was if you install it again.
+- When a launcher or a disk cannot be read, its games stay.
+- A game you removed is not imported again. "Removed Games", in the same page, brings it back.
 
 ## Files
 
@@ -59,16 +73,20 @@ virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 | Path | What it is |
 |---|---|
 | `src/game.rs`, `library.rs`, `query.rs`, `launch.rs`, `platform.rs`, `dates.rs`, `settings.rs` | The logic, without widgets |
+| `src/import/` | Reading each launcher (`scan`), and deciding what changes (`plan`) |
+| `src/emulators.rs` | Recognizing the emulator and the console of a game |
 | `src/artwork.rs` | Turning images into covers and blurred backdrops |
 | `src/covers.rs` | Decoding covers in the background, with a 64 MB cache |
 | `src/ui/window.rs` | The window: it owns the games and everything that changes them |
 | `src/ui/shelf.rs`, `card.rs`, `item.rs` | The grid with its search, a card, and a game as a list item |
-| `src/ui/sidebar.rs`, `details.rs`, `editor.rs`, `preferences.rs` | The other parts of the window |
+| `src/ui/sidebar.rs`, `details.rs`, `editor.rs`, `preferences.rs`, `import_page.rs` | The other parts of the window |
 | `examples/bench.rs` | Start time, memory and search time of a given library |
+| `examples/scan.rs` | Prints what an import would find, without changing anything |
 
 ## License
 
 GPL-3.0-or-later (see [LICENSE](LICENSE)), like Cartridges, on which it is based. Thanks to kramo
-and the Cartridges contributors.
+and the Cartridges contributors. The console icons have their own licenses: see
+[data/consoles/README.md](data/consoles/README.md).
 
 Lambda is not affiliated with or endorsed by Valve.

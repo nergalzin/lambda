@@ -14,4 +14,19 @@
     <file alias="retroarch-source-symbolic.svg">icons/retroarch-source-symbolic.svg</file>
     <file alias="steam-source-symbolic.svg">icons/steam-source-symbolic.svg</file>
   </gresource>
+  <gresource prefix="/io/github/nergalzin/Lambda/consoles">
+    <file alias="3ds.png">consoles/3ds.png</file>
+    <file alias="gamecube.png">consoles/gamecube.png</file>
+    <file alias="gba.png">consoles/gba.png</file>
+    <file alias="gbc.png">consoles/gbc.png</file>
+    <file alias="n64.png">consoles/n64.png</file>
+    <file alias="nds.png">consoles/nds.png</file>
+    <file alias="nes.png">consoles/nes.png</file>
+    <file alias="playstation.svg">consoles/playstation.svg</file>
+    <file alias="sega.svg">consoles/sega.svg</file>
+    <file alias="snes.png">consoles/snes.png</file>
+    <file alias="switch.png">consoles/switch.png</file>
+    <file alias="wiiu.png">consoles/wiiu.png</file>
+    <file alias="xbox.svg">consoles/xbox.svg</file>
+  </gresource>
 </gresources>

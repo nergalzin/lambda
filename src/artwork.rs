@@ -8,10 +8,14 @@ use gtk::prelude::*;
 use gtk::{gdk, glib};
 use tempfile::TempPath;
 
+use crate::import::Image;
+
 /// Size of a cover, for a screen without scaling.
 pub const COVER: (i32, i32) = (200, 300);
 /// An image this close to the shape of a cover is stretched to fill it.
 const MAX_STRETCH: f64 = 0.12;
+/// How much of the cover an icon takes.
+const ICON_FILL: f64 = 0.7;
 const BACKDROP: (i32, i32) = (100, 150);
 
 /// A cover ready to be installed. Its file goes away if that never happens.
@@ -21,9 +25,13 @@ pub struct NewCover {
     pub texture: gdk::Texture,
 }
 
-/// Make a cover from any image. `folder` is where the covers live, so that
+/// Make a cover from an image. `folder` is where the covers live, so that
 /// installing it later is a rename.
-pub fn prepare(image: &Path, folder: &Path, scale: i32) -> Result<NewCover, String> {
+pub fn prepare(image: &Image, folder: &Path, scale: i32) -> Result<NewCover, String> {
+    let (image, fill) = match image {
+        Image::Cover(path) => (path, 1.0),
+        Image::Icon(path) => (path, ICON_FILL),
+    };
     fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     let file = tempfile::Builder::new()
         .prefix(".")
@@ -46,9 +54,19 @@ pub fn prepare(image: &Path, folder: &Path, scale: i32) -> Result<NewCover, Stri
         });
     }
 
-    let source = Pixbuf::from_file(image).map_err(|error| error.to_string())?;
+    let size = (COVER.0 * scale, COVER.1 * scale);
+    let is_vector = image
+        .extension()
+        .is_some_and(|extension| extension == "svg");
+    let source = if is_vector {
+        // Drawn at the size it is needed, whatever size it says
+        Pixbuf::from_file_at_size(image, size.0, size.1)
+    } else {
+        Pixbuf::from_file(image)
+    };
+    let source = source.map_err(|error| error.to_string())?;
     let source = source.apply_embedded_orientation().unwrap_or(source);
-    let cover = compose(&source, (COVER.0 * scale, COVER.1 * scale)).ok_or("not enough memory")?;
+    let cover = compose(&source, size, fill).ok_or("not enough memory")?;
     let texture = gdk::Texture::for_pixbuf(&cover);
     texture
         .save_to_tiff(&file)
@@ -61,16 +79,17 @@ pub fn prepare(image: &Path, folder: &Path, scale: i32) -> Result<NewCover, Stri
 }
 
 /// Fill the cover with the image, over a blurred version of itself when its
-/// shape is too different.
-fn compose(source: &Pixbuf, (width, height): (i32, i32)) -> Option<Pixbuf> {
+/// shape is too different or when it only takes a part (`fill`) of the cover.
+fn compose(source: &Pixbuf, (width, height): (i32, i32), fill: f64) -> Option<Pixbuf> {
     let (x_scale, y_scale) = (
         f64::from(width) / f64::from(source.width()),
         f64::from(height) / f64::from(source.height()),
     );
     let fit = x_scale.min(y_scale);
-    if 1.0 - fit / x_scale.max(y_scale) <= MAX_STRETCH {
+    if fill == 1.0 && 1.0 - fit / x_scale.max(y_scale) <= MAX_STRETCH {
         return source.scale_simple(width, height, InterpType::Bilinear);
     }
+    let fit = fit * fill;
     let cover = source
         .scale_simple(2, 2, InterpType::Bilinear)?
         .scale_simple(width, height, InterpType::Bilinear)?;
@@ -184,7 +203,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         for (width, height) in [(600, 900), (920, 430), (50, 900), (1, 1)] {
             let source = image(dir.path(), width, height, 0xff00_00ff);
-            let cover = prepare(&source, &dir.path().join("covers"), 2).unwrap();
+            let cover = prepare(&Image::Cover(source), &dir.path().join("covers"), 2).unwrap();
             assert_eq!((cover.texture.width(), cover.texture.height()), (400, 600));
             let saved = gdk::Texture::from_filename(&cover.file).unwrap();
             assert_eq!((saved.width(), saved.height()), (400, 600));
@@ -199,7 +218,7 @@ mod tests {
         for name in ["x.png", "x.gif"] {
             let path = dir.path().join(name);
             fs::write(&path, "garbage").unwrap();
-            assert!(prepare(&path, dir.path(), 1).is_err());
+            assert!(prepare(&Image::Cover(path.clone()), dir.path(), 1).is_err());
             assert!(backdrop(&path).is_none());
         }
     }

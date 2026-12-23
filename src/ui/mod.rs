@@ -5,6 +5,7 @@ use gtk::{gdk, gio};
 pub mod card;
 pub mod details;
 pub mod editor;
+pub mod import_page;
 pub mod item;
 pub mod preferences;
 pub mod shelf;

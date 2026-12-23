@@ -1,9 +1,10 @@
 //! A grid of games with its search: the library, and the hidden games.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
+use adw::subclass::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::artwork::COVER;
@@ -63,10 +64,8 @@ impl Shelf {
             .vexpand(true)
             .child(&grid)
             .build();
-        fit_columns(&scroller, &grid);
-
         let stack = gtk::Stack::new();
-        stack.add_named(&scroller, Some("grid"));
+        stack.add_named(&Columns::new(&scroller, &grid), Some("grid"));
         stack.add_named(empty, Some("empty"));
         stack.add_named(
             &adw::StatusPage::builder()
@@ -267,42 +266,79 @@ fn card_factory(covers: &Rc<Covers>, click_launches: bool) -> gtk::SignalListIte
     factory
 }
 
-/// As many columns as fit, centered.
-///
-/// The grid keeps about 30 rows of cards alive, so its column limit has to be
-/// what is really shown. It would also spread the space left between the
-/// columns; padding (its margins are ignored in a scrolled window) avoids it.
-fn fit_columns(scroller: &gtk::ScrolledWindow, grid: &gtk::GridView) {
-    let css = gtk::CssProvider::new();
-    if let Some(display) = gdk::Display::default() {
-        let priority = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
-        gtk::style_context_add_provider_for_display(&display, &css, priority);
-    }
-    let last_padding = Cell::new(-1);
+mod imp {
+    use super::*;
 
-    scroller.hadjustment().connect_changed(glib::clone!(
-        #[weak]
-        scroller,
-        #[weak]
-        grid,
-        move |_| {
-            let width = scroller.width() - 2 * GRID_PADDING;
-            if width <= 0 {
+    /// Holds the scrolled grid and shows as many columns as fit, centered.
+    ///
+    /// The grid keeps about 30 rows of cards alive, so its column limit has to be
+    /// what is really shown. It would also spread the space left between the
+    /// columns; padding (its margins are ignored in a scrolled window) avoids it.
+    ///
+    /// This follows the width itself. The adjustment of the grid says nothing when
+    /// the width and the padding change together and leave the same space.
+    #[derive(Default)]
+    pub struct Columns {
+        pub grid: OnceCell<gtk::GridView>,
+        pub css: gtk::CssProvider,
+        pub padding: Cell<i32>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for Columns {
+        const NAME: &'static str = "LambdaColumns";
+        type Type = super::Columns;
+        type ParentType = adw::Bin;
+    }
+
+    impl ObjectImpl for Columns {}
+    impl WidgetImpl for Columns {
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.fit(width);
+            self.parent_size_allocate(width, height, baseline);
+        }
+    }
+    impl BinImpl for Columns {}
+
+    impl Columns {
+        fn fit(&self, width: i32) {
+            let width = width - 2 * GRID_PADDING;
+            let Some(grid) = self.grid.get().filter(|_| width > 0) else {
                 return;
-            }
+            };
             let columns = (width / CARD_SPACE).clamp(1, MAX_COLUMNS);
             if grid.max_columns() != columns as u32 {
                 grid.set_max_columns(columns as u32);
             }
             let padding = GRID_PADDING + (width - columns * CARD_SPACE).max(0) / 2;
-            if last_padding.replace(padding) != padding {
-                css.load_from_string(&format!(
+            if self.padding.replace(padding) != padding {
+                self.css.load_from_string(&format!(
                     "gridview#{} {{ padding-left: {padding}px; padding-right: {padding}px; }}",
                     grid.widget_name()
                 ));
             }
         }
-    ));
+    }
+}
+
+glib::wrapper! {
+    pub struct Columns(ObjectSubclass<imp::Columns>)
+        @extends adw::Bin, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Columns {
+    fn new(scroller: &gtk::ScrolledWindow, grid: &gtk::GridView) -> Self {
+        let this: Self = glib::Object::new();
+        let imp = this.imp();
+        if let Some(display) = gdk::Display::default() {
+            let priority = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
+            gtk::style_context_add_provider_for_display(&display, &imp.css, priority);
+        }
+        let _ = imp.grid.set(grid.clone());
+        this.set_child(Some(scroller));
+        this
+    }
 }
 
 /// The models of the shelves share one list of games.

@@ -10,6 +10,7 @@ use gtk::{gio, glib};
 use crate::artwork::{COVER, NewCover};
 use crate::covers::Covers;
 use crate::game::Game;
+use crate::import::Image;
 
 pub enum CoverChange {
     Keep,
@@ -307,7 +308,7 @@ impl Editor {
         let (this, covers) = (Rc::downgrade(self), self.covers.clone());
         let scale = self.dialog.scale_factor();
         glib::spawn_future_local(async move {
-            let result = covers.prepare(image, scale).await;
+            let result = covers.prepare(Image::Cover(image), scale).await;
             let Some(this) = this.upgrade() else {
                 return;
             };
