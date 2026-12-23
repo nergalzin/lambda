@@ -3,12 +3,17 @@
 use std::cell::{Ref, RefCell};
 
 use gtk::glib;
+use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 
 use crate::game::Game;
 use crate::query::Keys;
 
 mod imp {
+    use std::sync::OnceLock;
+
+    use gtk::glib::subclass::Signal;
+
     use super::*;
 
     #[derive(Default)]
@@ -23,7 +28,12 @@ mod imp {
         type Type = super::GameItem;
     }
 
-    impl ObjectImpl for GameItem {}
+    impl ObjectImpl for GameItem {
+        fn signals() -> &'static [Signal] {
+            static SIGNALS: OnceLock<Vec<Signal>> = OnceLock::new();
+            SIGNALS.get_or_init(|| vec![Signal::builder("changed").build()])
+        }
+    }
 }
 
 glib::wrapper! {
@@ -46,6 +56,24 @@ impl GameItem {
     pub fn set_game(&self, game: Game) {
         self.imp().keys.replace(Keys::new(&game));
         self.imp().game.replace(Some(game));
+        self.changed();
+    }
+
+    /// Tell the cards that show this game to draw it again.
+    pub fn changed(&self) {
+        self.emit_by_name::<()>("changed", &[]);
+    }
+
+    pub fn connect_changed(&self, callback: impl Fn(&Self) + 'static) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "changed",
+            false,
+            glib::closure_local!(move |item: &Self| callback(item)),
+        )
+    }
+
+    pub fn id(&self) -> String {
+        self.game().game_id.clone()
     }
 
     pub fn keys(&self) -> Ref<'_, Keys> {

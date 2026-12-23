@@ -1,18 +1,17 @@
 //! The card of a game. The grid recycles cards: only the ones near the visible
 //! rows exist, and `bind` gives them another game as the user scrolls.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, pango};
+use gtk::{gio, glib, pango};
 
+use crate::artwork::COVER;
 use crate::covers::Covers;
+use crate::platform::platform;
 use crate::ui::item::GameItem;
-
-pub const COVER_WIDTH: i32 = 200;
-pub const COVER_HEIGHT: i32 = 300;
 
 mod imp {
     use super::*;
@@ -21,9 +20,15 @@ mod imp {
     pub struct Card {
         pub cover: gtk::Picture,
         pub title: gtk::Label,
-        pub play: gtk::Button,
+        /// Does what a click on the card does not: play, or show the details
+        pub button: gtk::Button,
+        pub menu: gtk::MenuButton,
+        pub platform: gtk::Button,
+        pub click_launches: Cell<bool>,
         pub covers: OnceCell<Rc<Covers>>,
-        pub game_id: RefCell<Option<String>>,
+        pub bound: RefCell<Option<(GameItem, glib::SignalHandlerId)>>,
+        /// Grows with every bind and change, to drop covers that arrive late
+        pub generation: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -50,9 +55,18 @@ glib::wrapper! {
 }
 
 impl Card {
-    pub fn new(covers: Rc<Covers>) -> Self {
+    pub fn new(covers: Rc<Covers>, click_launches: bool) -> Self {
         let card: Self = glib::Object::new();
-        let _ = card.imp().covers.set(covers);
+        let imp = card.imp();
+        let _ = imp.covers.set(covers);
+        imp.click_launches.set(click_launches);
+        let (icon, tooltip) = if click_launches {
+            ("help-about-symbolic", "Details")
+        } else {
+            ("media-playback-start-symbolic", "Play")
+        };
+        imp.button.set_icon_name(icon);
+        imp.button.set_tooltip_text(Some(tooltip));
         card
     }
 
@@ -65,28 +79,91 @@ impl Card {
         self.add_css_class("card");
         self.add_css_class("activatable");
 
-        imp.cover.set_size_request(COVER_WIDTH, COVER_HEIGHT);
+        imp.cover.set_size_request(COVER.0, COVER.1);
         imp.cover.set_content_fit(gtk::ContentFit::Cover);
-
-        imp.play.set_icon_name("media-playback-start-symbolic");
-        imp.play.set_tooltip_text(Some("Play"));
-        imp.play.set_action_name(Some("win.launch"));
-        // The whole card is one stop for the keyboard, where Enter plays
-        imp.play.set_focusable(false);
-        imp.play.set_margin_start(6);
-        imp.play.set_margin_top(6);
-        imp.play.add_css_class("circular");
-        imp.play.add_css_class("osd");
-
-        let revealer = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::Crossfade)
-            .halign(gtk::Align::Start)
-            .valign(gtk::Align::Start)
-            .child(&imp.play)
-            .build();
         let overlay = gtk::Overlay::builder().child(&imp.cover).build();
-        overlay.add_overlay(&revealer);
         self.append(&overlay);
+
+        // The whole card is one stop for the keyboard: Enter opens it and the
+        // Menu key has the rest
+        for widget in [
+            imp.button.upcast_ref::<gtk::Widget>(),
+            imp.menu.upcast_ref(),
+        ] {
+            widget.add_css_class("circular");
+            widget.add_css_class("osd");
+            widget.set_margin_top(6);
+            widget.set_margin_start(6);
+            widget.set_margin_end(6);
+        }
+        imp.button.set_focusable(false);
+        imp.menu.set_focusable(false);
+        imp.menu.set_icon_name("view-more-symbolic");
+        imp.menu.set_tooltip_text(Some("Game Menu"));
+        // Built when opened: a menu for every card would make scrolling slow
+        imp.menu.set_create_popup_func(glib::clone!(
+            #[weak(rename_to = card)]
+            self,
+            move |button| button.set_menu_model(card.game_menu().as_ref())
+        ));
+
+        let reveal = |child: &gtk::Widget, side| {
+            let revealer = gtk::Revealer::builder()
+                .transition_type(gtk::RevealerTransitionType::Crossfade)
+                .halign(side)
+                .valign(gtk::Align::Start)
+                .child(child)
+                .build();
+            overlay.add_overlay(&revealer);
+            revealer
+        };
+        let revealers = [
+            reveal(imp.button.upcast_ref(), gtk::Align::Start),
+            reveal(imp.menu.upcast_ref(), gtk::Align::End),
+        ];
+        let hover = gtk::EventControllerMotion::new();
+        let update = glib::clone!(
+            #[weak]
+            hover,
+            #[weak(rename_to = menu)]
+            imp.menu,
+            move || {
+                let shown = hover.contains_pointer() || menu.is_active();
+                revealers
+                    .iter()
+                    .for_each(|revealer| revealer.set_reveal_child(shown));
+            }
+        );
+        hover.connect_contains_pointer_notify(glib::clone!(
+            #[strong]
+            update,
+            move |_| update()
+        ));
+        imp.menu.connect_active_notify(move |_| update());
+        self.add_controller(hover);
+
+        let right_click = gtk::GestureClick::builder()
+            .button(gtk::gdk::BUTTON_SECONDARY)
+            .build();
+        right_click.connect_pressed(glib::clone!(
+            #[weak(rename_to = card)]
+            self,
+            move |gesture, _, _, _| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                card.open_menu();
+            }
+        ));
+        self.add_controller(right_click);
+
+        for class in ["circular", "osd", "platform-badge"] {
+            imp.platform.add_css_class(class);
+        }
+        imp.platform.set_focusable(false);
+        imp.platform.set_halign(gtk::Align::Start);
+        imp.platform.set_valign(gtk::Align::End);
+        imp.platform.set_margin_start(6);
+        imp.platform.set_margin_bottom(6);
+        overlay.add_overlay(&imp.platform);
 
         imp.title.set_ellipsize(pango::EllipsizeMode::End);
         imp.title.set_max_width_chars(1);
@@ -97,25 +174,70 @@ impl Card {
         imp.title.set_margin_start(12);
         imp.title.set_margin_end(12);
         self.append(&imp.title);
-
-        let hover = gtk::EventControllerMotion::new();
-        hover
-            .bind_property("contains-pointer", &revealer, "reveal-child")
-            .sync_create()
-            .build();
-        self.add_controller(hover);
     }
 
     pub fn bind(&self, item: &GameItem) {
+        let handler = item.connect_changed(glib::clone!(
+            #[weak(rename_to = card)]
+            self,
+            move |_| card.sync()
+        ));
+        self.imp().bound.replace(Some((item.clone(), handler)));
+        self.sync();
+    }
+
+    pub fn unbind(&self) {
         let imp = self.imp();
-        let covers = imp.covers.get().expect("set by new()").clone();
+        if let Some((item, handler)) = imp.bound.take() {
+            item.disconnect(handler);
+        }
+        imp.generation.set(imp.generation.get() + 1);
+        imp.menu.popdown();
+        imp.cover.set_paintable(gtk::gdk::Paintable::NONE);
+    }
+
+    pub fn item(&self) -> Option<GameItem> {
+        self.imp()
+            .bound
+            .borrow()
+            .as_ref()
+            .map(|(item, _)| item.clone())
+    }
+
+    pub fn open_menu(&self) {
+        self.imp().menu.popup();
+    }
+
+    fn sync(&self) {
+        let Some(item) = self.item() else {
+            return;
+        };
+        let imp = self.imp();
         let game = item.game();
         let id = game.game_id.clone();
-
         imp.title.set_label(&game.name);
-        imp.play.set_action_target_value(Some(&id.to_variant()));
-        imp.game_id.replace(Some(id.clone()));
+        let click = if imp.click_launches.get() {
+            "win.details"
+        } else {
+            "win.launch"
+        };
+        for (button, action) in [(&imp.button, click), (&imp.platform, "win.open-client")] {
+            // In this order: an action without its game is a warning
+            button.set_action_target_value(Some(&id.to_variant()));
+            button.set_action_name(Some(action));
+        }
 
+        let badge = platform(&game.source).and_then(|p| Some((p.icon, p.client?.name)));
+        imp.platform.set_visible(badge.is_some());
+        if let Some((icon, client)) = badge {
+            imp.platform.set_icon_name(icon);
+            imp.platform
+                .set_tooltip_text(Some(&format!("Open {client}")));
+        }
+
+        let generation = imp.generation.get() + 1;
+        imp.generation.set(generation);
+        let covers = imp.covers.get().expect("set by new()").clone();
         if let Some(texture) = covers.cached(&id) {
             imp.cover
                 .set_paintable(texture.as_ref().or(covers.placeholder()));
@@ -127,24 +249,42 @@ impl Card {
             self,
             async move {
                 // Scrolled past before its turn: decode it if it comes back
-                if !card.shows(&id) {
+                if card.imp().generation.get() != generation {
                     return;
                 }
                 let texture = covers.load(&id).await;
                 // The card may show another game by now
-                if card.shows(&id) && texture.is_some() {
+                if card.imp().generation.get() == generation && texture.is_some() {
                     card.imp().cover.set_paintable(texture.as_ref());
                 }
             }
         ));
     }
 
-    pub fn unbind(&self) {
-        self.imp().game_id.replace(None);
-        self.imp().cover.set_paintable(gtk::gdk::Paintable::NONE);
-    }
-
-    fn shows(&self, game_id: &str) -> bool {
-        self.imp().game_id.borrow().as_deref() == Some(game_id)
+    fn game_menu(&self) -> Option<gio::Menu> {
+        let item = self.item()?;
+        let game = item.game();
+        let id = game.game_id.to_variant();
+        let entry = |label: &str, action: &str| {
+            let entry = gio::MenuItem::new(Some(label), None);
+            entry.set_action_and_target_value(Some(action), Some(&id));
+            entry
+        };
+        let section = gio::Menu::new();
+        section.append_item(&entry("Details", "win.details"));
+        section.append_item(&entry("Edit", "win.edit"));
+        section.append_item(&entry(
+            if game.hidden { "Unhide" } else { "Hide" },
+            "win.hide",
+        ));
+        section.append_item(&entry("Remove", "win.remove"));
+        let menu = gio::Menu::new();
+        menu.append_section(None, &section);
+        if let Some(client) = platform(&game.source).and_then(|platform| platform.client) {
+            let section = gio::Menu::new();
+            section.append_item(&entry(&format!("Open {}", client.name), "win.open-client"));
+            menu.append_section(None, &section);
+        }
+        Some(menu)
     }
 }

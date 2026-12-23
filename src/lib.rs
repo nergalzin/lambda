@@ -1,12 +1,15 @@
 //! Lambda, a game launcher for Linux.
 //!
-//! `game`, `library`, `query`, `launch` and `settings` know nothing about GTK and are
-//! tested without a display; `covers` and `ui` are the GTK side.
+//! The logic (`game`, `library`, `query`, `launch`, `platform`, `dates`, `settings`) has no
+//! widgets and is tested without a display; `artwork`, `covers` and `ui` are the GTK side.
 
+pub mod artwork;
 pub mod covers;
+pub mod dates;
 pub mod game;
 pub mod launch;
 pub mod library;
+pub mod platform;
 pub mod query;
 pub mod settings;
 pub mod ui;

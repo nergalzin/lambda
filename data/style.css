@@ -9,3 +9,19 @@ gridview.library > child {
   background: none;
   border-radius: 18px;
 }
+
+/* The app a game came from, on its cover */
+button.platform-badge {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+}
+
+button.platform-badge image {
+  -gtk-icon-size: 14px;
+}
+
+/* Behind the blurred cover, which is dimmed by its opacity */
+.details {
+  background: @window_bg_color;
+}

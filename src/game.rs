@@ -33,6 +33,24 @@ pub struct Game {
 }
 
 impl Game {
+    /// A game added by hand.
+    pub fn added_by_hand(game_id: String, added: i64) -> Self {
+        Self {
+            game_id,
+            source: "imported".into(),
+            name: String::new(),
+            executable: String::new(),
+            developer: None,
+            added,
+            last_played: 0,
+            hidden: false,
+            removed: false,
+            blacklisted: false,
+            version: SPEC_VERSION,
+            extra: Map::new(),
+        }
+    }
+
     /// Whether the game belongs in the library (hidden games included).
     pub fn is_listed(&self) -> bool {
         !self.removed && !self.blacklisted

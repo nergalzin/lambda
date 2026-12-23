@@ -2,9 +2,12 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use gtk::glib::DateTime;
+use lambda::dates;
 use lambda::game::Game;
 use lambda::launch;
 use lambda::library::Library;
+use lambda::platform::{self, client_command};
 use lambda::query::{Keys, SortMode};
 use lambda::settings::Settings;
 use serde_json::{Value, json};
@@ -199,4 +202,65 @@ fn settings_survive_a_restart_and_a_broken_file() {
     assert_eq!(Settings::load(path.clone()), settings);
     fs::write(&path, "{").unwrap();
     assert_eq!(Settings::load(path).sort, "last_played");
+}
+
+#[test]
+fn new_ids_skip_the_ones_of_removed_games() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::new(dir.path().into());
+    assert_eq!(library.new_id(), "imported_1");
+    write(dir.path(), "imported_2.json", VALID);
+    write(
+        dir.path(),
+        "imported_10.json",
+        &VALID.replace("}", r#","removed":true}"#),
+    );
+    write(dir.path(), "imported_x.json", VALID);
+    assert_eq!(library.new_id(), "imported_11");
+}
+
+#[test]
+fn dates_are_told_by_the_calendar() {
+    // A Wednesday
+    let now = DateTime::from_utc(2026, 12, 23, 1, 0, 0.0).unwrap();
+    let told = |year, month, day| {
+        dates::describe(
+            &DateTime::from_utc(year, month, day, 23, 0, 0.0).unwrap(),
+            &now,
+        )
+    };
+    assert_eq!(told(2026, 12, 23), "Today");
+    assert_eq!(told(2026, 12, 24), "Today");
+    assert_eq!(told(2026, 12, 22), "Yesterday");
+    assert!(!["Yesterday", "Last Week"].contains(&told(2026, 12, 21).as_str()));
+    assert_eq!(told(2026, 12, 20), "Last Week");
+    assert_eq!(told(2026, 12, 14), "Last Week");
+    assert_eq!(told(2026, 12, 13), "This Month");
+    assert_eq!(told(2026, 11, 30), "Last Month");
+    assert_eq!(told(2025, 12, 31), "Last Year");
+    assert_eq!(told(2024, 1, 1), "2024");
+}
+
+#[test]
+fn platforms_and_their_apps() {
+    let icon = |source| platform::platform(source).map(|platform| platform.icon);
+    assert_eq!(icon("heroic_gog"), Some("gog-source-symbolic"));
+    assert_eq!(icon("heroic_epic"), Some("epic-source-symbolic"));
+    assert_eq!(icon("lutris_wine"), Some("lutris-source-symbolic"));
+    assert_eq!(icon("desktop"), None);
+    assert_eq!(platform::base_source("heroic_gog"), "heroic");
+
+    let command = |id, source| client_command(&game(json!({"game_id": id, "source": source})));
+    assert_eq!(
+        command("steam_460790", "steam").as_deref(),
+        Some("xdg-open steam://nav/games/details/460790")
+    );
+    // Never let an id reach the shell unless it is a number
+    assert!(
+        !command("steam_1;reboot", "steam")
+            .unwrap()
+            .contains("reboot")
+    );
+    assert_eq!(command("legendary_x", "legendary"), None);
+    assert_eq!(command("imported_1", "imported"), None);
 }

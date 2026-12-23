@@ -15,6 +15,10 @@ pub struct Settings {
     pub width: i32,
     pub height: i32,
     pub maximized: bool,
+    pub show_sidebar: bool,
+    pub exit_after_launch: bool,
+    /// Swaps what a card and its button do: play and show the details.
+    pub cover_launches_game: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +29,9 @@ impl Default for Settings {
             width: 1170,
             height: 795,
             maximized: false,
+            show_sidebar: false,
+            exit_after_launch: false,
+            cover_launches_game: false,
         }
     }
 }

@@ -3,9 +3,14 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
+
+use crate::artwork::{self, Backdrop, NewCover};
+
+const EXTENSIONS: [&str; 2] = ["gif", "tiff"];
 
 /// Decoded covers kept so that scrolling back is instant. Cards hold their own
 /// reference, so a cover on screen survives being dropped from here.
@@ -23,6 +28,8 @@ struct Cache {
     entries: HashMap<String, (Option<gdk::Texture>, u64)>,
     bytes: usize,
     clock: u64,
+    /// Grows when a cover changes, to notice that one decoded meanwhile is old
+    changes: u64,
 }
 
 impl Covers {
@@ -45,15 +52,53 @@ impl Covers {
     }
 
     pub async fn load(&self, game_id: &str) -> Option<gdk::Texture> {
+        loop {
+            let changes = self.cache.borrow().changes;
+            let (folder, id) = (self.folder.clone(), game_id.to_owned());
+            let decoded = gio::spawn_blocking(move || decode(&folder, &id)).await;
+            let mut cache = self.cache.borrow_mut();
+            if cache.changes == changes {
+                let texture = decoded.ok().flatten();
+                cache.insert(game_id, texture.clone(), CACHE_LIMIT);
+                return texture;
+            }
+        }
+    }
+
+    pub async fn backdrop(&self, game_id: &str) -> Option<Backdrop> {
         let (folder, id) = (self.folder.clone(), game_id.to_owned());
-        let texture = gio::spawn_blocking(move || decode(&folder, &id))
+        let blurred = move || artwork::backdrop(&find(&folder, &id)?);
+        gio::spawn_blocking(blurred).await.ok().flatten()
+    }
+
+    /// Make a cover from an image, to be installed or dropped.
+    pub async fn prepare(&self, image: PathBuf, scale: i32) -> Result<NewCover, String> {
+        let folder = self.folder.clone();
+        gio::spawn_blocking(move || artwork::prepare(&image, &folder, scale))
             .await
-            .ok()
-            .flatten();
-        self.cache
-            .borrow_mut()
-            .insert(game_id, texture.clone(), CACHE_LIMIT);
-        texture
+            .unwrap_or_else(|_| Err("the image could not be processed".into()))
+    }
+
+    /// Replace the cover of a game, or remove it.
+    pub fn install(&self, game_id: &str, cover: Option<NewCover>) -> io::Result<()> {
+        let path = |extension| self.folder.join(format!("{game_id}.{extension}"));
+        let kept = cover.as_ref().map(|cover| cover.extension);
+        if let Some(cover) = cover {
+            cover.file.persist(path(cover.extension))?;
+        }
+        let mut cache = self.cache.borrow_mut();
+        cache.changes += 1;
+        cache.remove(game_id);
+        for extension in EXTENSIONS
+            .into_iter()
+            .filter(|extension| Some(*extension) != kept)
+        {
+            match fs::remove_file(path(extension)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Number of covers in the cache and their size in bytes.
@@ -63,11 +108,15 @@ impl Covers {
     }
 }
 
-fn decode(folder: &Path, game_id: &str) -> Option<gdk::Texture> {
-    let path = ["gif", "tiff"]
+fn find(folder: &Path, game_id: &str) -> Option<PathBuf> {
+    EXTENSIONS
         .map(|extension| folder.join(format!("{game_id}.{extension}")))
         .into_iter()
-        .find(|path| path.is_file())?;
+        .find(|path| path.is_file())
+}
+
+fn decode(folder: &Path, game_id: &str) -> Option<gdk::Texture> {
+    let path = find(folder, game_id)?;
     gdk::Texture::from_filename(&path)
         .inspect_err(|error| eprintln!("Unusable cover {}: {error}", path.display()))
         .ok()
@@ -85,6 +134,12 @@ impl Cache {
         let (texture, used) = self.entries.get_mut(game_id)?;
         *used = self.clock;
         Some(texture.clone())
+    }
+
+    fn remove(&mut self, game_id: &str) {
+        if let Some((texture, _)) = self.entries.remove(game_id) {
+            self.bytes -= size(&texture);
+        }
     }
 
     fn insert(&mut self, game_id: &str, texture: Option<gdk::Texture>, limit: usize) {

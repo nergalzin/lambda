@@ -85,6 +85,25 @@ impl Library {
             .collect()
     }
 
+    /// An id for a game added by hand. Removed games keep their files, so
+    /// their numbers are not used again either.
+    pub fn new_id(&self) -> String {
+        let last = fs::read_dir(self.games_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                name.strip_prefix("imported_")?
+                    .strip_suffix(".json")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .max()
+            .unwrap_or(0);
+        format!("imported_{}", last.saturating_add(1))
+    }
+
     /// Write a game without ever leaving a truncated file behind.
     pub fn save(&self, game: &Game) -> io::Result<()> {
         if !game.has_safe_id() {

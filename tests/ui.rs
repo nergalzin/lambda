@@ -6,6 +6,7 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::rc::Rc;
 
 use adw::prelude::*;
 use common::{pump, wait};
@@ -15,6 +16,7 @@ use lambda::settings::Settings;
 use lambda::ui::card::Card;
 use lambda::ui::item::GameItem;
 use lambda::ui::window::MainWindow;
+use serde_json::{Value, json};
 
 fn main() {
     if std::env::var_os("LAMBDA_VIRTUAL_DISPLAY").is_none() {
@@ -29,126 +31,449 @@ fn main() {
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.register(gtk::gio::Cancellable::NONE).unwrap();
+    let ui = open(&app, dir.path());
+
+    library(&ui, dir.path());
+    sidebar(&ui);
+    details(&ui, dir.path());
+    hide_and_remove(&ui, dir.path());
+    edit(&ui, dir.path());
+    add(&ui, dir.path());
+    layout(&ui);
+    preferences(&app, ui, dir.path());
+    println!("ui: ok");
+}
+
+fn open(app: &adw::Application, root: &Path) -> Rc<MainWindow> {
     let ui = MainWindow::new(
-        &app,
-        Library::new(dir.path().into()),
-        Settings::load(dir.path().join("settings.json")),
+        app,
+        Library::new(root.into()),
+        Settings::load(root.join("settings.json")),
     );
     ui.present();
-    wait("cards", || !cards(ui.grid.upcast_ref()).is_empty());
+    wait("cards", || !cards(ui.shelf.grid.upcast_ref()).is_empty());
     pump(300);
+    ui
+}
 
+fn library(ui: &Rc<MainWindow>, root: &Path) {
     // Last played first, then by name; hidden games are not shown
     assert_eq!(
-        names(&ui),
+        names(ui),
         ["Played", "Alpha", "The Beta", "Corrupt", "No Cover"]
     );
     // A corrupt and a missing cover are both looked up and harmless
     wait("covers", || ui.covers.stats().0 == 5);
-    shot(&ui, "library");
+    shot(ui, "library");
 
-    ui.search_bar.set_search_mode(true);
-    ui.search.set_text("STUDIO");
-    wait("search by developer", || names(&ui) == ["Alpha"]);
+    let shelf = &ui.shelf;
+    action(ui, "search", None);
+    shelf.search.set_text("STUDIO");
+    wait("search by developer", || names(ui) == ["Alpha"]);
     wait("the search bar", || {
-        ui.search.is_mapped() && ui.search.height() > 20
+        shelf.search.is_mapped() && shelf.search.height() > 20
     });
-    pump(300);
-    shot(&ui, "search");
-
     // Enter in the search goes to the first result
-    ui.search.emit_activate();
+    shelf.search.emit_activate();
     wait("focus on a result", || {
-        gtk::prelude::GtkWindowExt::focus(&ui.window).is_some_and(|w| w.is_ancestor(&ui.grid))
+        focus(ui).is_some_and(|w| w.is_ancestor(&shelf.grid))
     });
-
-    ui.search.set_text("nothing like this");
+    shelf.search.set_text("nothing like this");
     wait("no results", || {
-        ui.stack.visible_child_name().as_deref() == Some("no-results")
+        shelf.stack.visible_child_name().as_deref() == Some("no-results")
     });
-    ui.search.set_text("");
-    wait("search cleared", || ui.shown.n_items() == 5);
-    ui.search_bar.set_search_mode(false);
+    shelf.search.set_text("");
+    wait("search cleared", || shelf.shown.n_items() == 5);
+    action(ui, "search", None);
 
-    gtk::prelude::WidgetExt::activate_action(&ui.window, "win.sort", Some(&"z-a".to_variant()))
-        .unwrap();
-    assert_eq!(names(&ui).first().map(String::as_str), Some("Played"));
-    assert_eq!(names(&ui).last().map(String::as_str), Some("Alpha"));
-    assert_eq!(Settings::load(dir.path().join("settings.json")).sort, "z-a");
+    action(ui, "sort", Some("z-a"));
+    assert_eq!(
+        names(ui),
+        ["Played", "No Cover", "Corrupt", "The Beta", "Alpha"]
+    );
+    assert_eq!(Settings::load(root.join("settings.json")).sort, "z-a");
+    action(ui, "sort", Some("last_played"));
+}
 
-    // Enter or a click on a card: runs the game, saves the date, sorts again
-    gtk::prelude::WidgetExt::activate_action(
-        &ui.window,
-        "win.sort",
-        Some(&"last_played".to_variant()),
-    )
-    .unwrap();
-    let position = names(&ui).iter().position(|name| name == "Alpha").unwrap();
-    ui.grid
-        .emit_by_name::<()>("activate", &[&(position as u32)]);
-    wait("the game to run", || dir.path().join("ran").exists());
-    assert_eq!(names(&ui)[0], "Alpha");
-    let saved = fs::read_to_string(dir.path().join("games/alpha.json")).unwrap();
-    assert!(!saved.contains("\"last_played\": 0"), "{saved}");
+fn sidebar(ui: &Rc<MainWindow>) {
+    action(ui, "sidebar", None);
+    assert!(ui.split.shows_sidebar());
     pump(400);
-    shot(&ui, "launched");
+    // All, added by hand, then the sources from the biggest
+    assert_eq!(rows(ui), ["All Games 5", "Added 2", "Heroic 2", "Steam 1"]);
+    shot(ui, "sidebar");
+    ui.sidebar.select(Some("heroic"));
+    assert_eq!(names(ui), ["The Beta", "Corrupt"]);
 
+    // Hiding the games of a source one by one: its row goes away, and with it the filter
+    action(ui, "hide", Some("beta"));
+    assert_eq!(names(ui), ["Corrupt"]);
+    assert_eq!(ui.sidebar.selected().as_deref(), Some("heroic"));
+    action(ui, "hide", Some("corrupt"));
+    assert_eq!(rows(ui), ["All Games 3", "Added 2", "Steam 1"]);
+    assert_eq!(names(ui).len(), 3);
+    action(ui, "undo", None);
+    action(ui, "undo", None);
+    assert_eq!(rows(ui), ["All Games 5", "Added 2", "Heroic 2", "Steam 1"]);
+}
+
+fn details(ui: &Rc<MainWindow>, root: &Path) {
+    // A click or Enter on a card opens the page
+    click(ui, "Played");
+    wait("the page", || {
+        ui.details.title.is_mapped() && ui.details.title.width() > 0
+    });
+    assert_eq!(ui.details.title.label(), "Played");
+    assert!(
+        ui.details.dates.label().contains("Last played: 1970"),
+        "{}",
+        ui.details.dates.label()
+    );
+    assert!(ui.details.client.is_visible());
+    wait("focus on Play", || {
+        focus(ui).as_ref() == Some(ui.details.play.upcast_ref())
+    });
+    wait("the backdrop", || ui.details.backdrop.paintable().is_some());
+    pump(400);
+    let style = adw::StyleManager::default();
+    for (scheme, name) in [
+        (adw::ColorScheme::ForceLight, "details"),
+        (adw::ColorScheme::ForceDark, "details-dark"),
+    ] {
+        style.set_color_scheme(scheme);
+        pump(400);
+        shot(ui, name);
+    }
+    ui.navigation.pop();
+
+    // A corrupt cover does not keep the page from opening
+    action(ui, "details", Some("corrupt"));
+    pump(300);
+    assert_eq!(ui.details.title.label(), "Corrupt");
+    assert!(ui.details.backdrop.paintable().is_none());
+
+    // Play runs the game, saves the date and sorts again
+    action(ui, "details", Some("alpha"));
+    assert!(!ui.details.client.is_visible());
+    ui.details.play.emit_clicked();
+    wait("the game to run", || root.join("ran").exists());
+    assert!(ui.details.dates.label().ends_with("Last played: Today"));
+    assert!(file(root, "alpha")["last_played"].as_i64() > Some(0));
+    assert_eq!(names(ui)[0], "Alpha");
+    ui.navigation.pop();
+}
+
+fn hide_and_remove(ui: &Rc<MainWindow>, root: &Path) {
+    action(ui, "details", Some("none"));
+    assert_eq!(ui.details.title.label(), "No Cover");
+    ui.details.hide.emit_clicked();
+    // The page of a game that left the library closes
+    wait("the library", || ui.shelf.grid.is_mapped());
+    assert!(!names(ui).contains(&"No Cover".into()));
+    assert_eq!(file(root, "none")["hidden"], true);
+
+    action(ui, "show-hidden", None);
+    wait("the hidden games", || ui.hidden_shelf.grid.is_mapped());
+    pump(400);
+    assert_eq!(ui.hidden_shelf.shown.n_items(), 2);
+    shot(ui, "hidden");
+    ui.navigation.pop();
+    action(ui, "undo", None);
+    assert_eq!(file(root, "none")["hidden"], false);
+    assert_eq!(names(ui).len(), 5);
+
+    let before = names(ui);
+    action(ui, "remove", Some("alpha"));
+    assert!(!names(ui).contains(&"Alpha".into()));
+    // Marked, not deleted
+    assert_eq!(file(root, "alpha")["removed"], true);
+    assert!(root.join("covers/alpha.tiff").exists());
+    pump(400);
+    shot(ui, "removed");
+    action(ui, "undo", None);
+    assert_eq!(names(ui), before);
+    assert_eq!(file(root, "alpha")["removed"], false);
+
+    pump(600);
+    assert!(
+        !labels(ui.window.upcast_ref())
+            .iter()
+            .any(|text| text.ends_with("removed"))
+    );
+
+    // Nothing left to undo is not an error
+    action(ui, "undo", None);
+    assert_eq!(names(ui), before);
+
+    // A game that can't be saved stays as it was
+    let games = root.join("games");
+    fs::rename(&games, root.join("away")).unwrap();
+    fs::write(&games, "not a folder").unwrap();
+    action(ui, "remove", Some("alpha"));
+    action(ui, "hide", Some("beta"));
+    assert_eq!(names(ui), before);
+    fs::remove_file(&games).unwrap();
+    fs::rename(root.join("away"), &games).unwrap();
+}
+
+fn edit(ui: &Rc<MainWindow>, root: &Path) {
+    let editor = ui.editor(&ui.find("beta").unwrap());
+    wait("the editor", || {
+        editor.dialog.is_mapped() && editor.remove_cover.is_visible()
+    });
+    assert_eq!(editor.name.text(), "The Beta");
+    editor.name.set_text("  ");
+    assert!(!editor.apply.is_sensitive(), "a game needs a title");
+    editor.name.set_text("Gamma");
+    editor.developer.set_text("Someone");
+    pump(400);
+    shot(ui, "edit");
+    editor.apply.emit_clicked();
+    wait("the editor to close", || !editor.dialog.is_mapped());
+    let saved = file(root, "beta");
+    assert_eq!(
+        (&saved["name"], &saved["developer"]),
+        (&json!("Gamma"), &json!("Someone"))
+    );
+    assert_eq!(saved["emulator"], "kept", "keys this version does not know");
+    assert!(names(ui).contains(&"Gamma".into()));
+    // The card shows it without being scrolled away and back
+    wait("the card", || {
+        labels(ui.shelf.grid.upcast_ref()).contains(&"Gamma".into())
+    });
+
+    let editor = ui.editor(&ui.find("beta").unwrap());
+    wait("the cover", || editor.remove_cover.is_visible());
+    editor.remove_cover.emit_clicked();
+    assert!(
+        root.join("covers/beta.tiff").exists(),
+        "nothing changes before Apply"
+    );
+    editor.apply.emit_clicked();
+    wait("the editor to close", || !editor.dialog.is_mapped());
+    assert!(!root.join("covers/beta.tiff").exists());
+    assert!(ui.covers.cached("beta").is_none_or(|cover| cover.is_none()));
+}
+
+fn add(ui: &Rc<MainWindow>, root: &Path) {
+    ui.sidebar.select(Some("steam"));
+    let editor = ui.add();
+    wait("the editor", || editor.dialog.is_mapped());
+    assert!(!editor.apply.is_sensitive());
+    editor.name.set_text("New Game");
+    editor.executable.set_text("true");
+
+    fs::write(root.join("bad.png"), "garbage").unwrap();
+    editor.set_cover(root.join("bad.png"));
+    assert!(!editor.apply.is_sensitive(), "wait for the image");
+    wait("the error", || editor.apply.is_sensitive());
+    assert!(!editor.remove_cover.is_visible());
+    let alert = ui
+        .window
+        .visible_dialog()
+        .and_downcast::<adw::AlertDialog>();
+    let alert = alert.expect("an explanation");
+    pump(300);
+    shot(ui, "bad-image");
+    alert.force_close();
+
+    let wide = root.join("wide.png");
+    picture([200, 140, 40], 460, 215)
+        .save_to_png(&wide)
+        .unwrap();
+    editor.set_cover(wide);
+    wait("the cover", || editor.remove_cover.is_visible());
+    editor.apply.emit_clicked();
+    wait("its page", || ui.details.title.is_mapped());
+    assert_eq!(ui.details.title.label(), "New Game");
+    assert_eq!(file(root, "imported_1")["source"], "imported");
+    assert!(root.join("covers/imported_1.tiff").exists());
+    // The library was showing Steam: it changes to where the game is
+    assert_eq!(ui.sidebar.selected().as_deref(), Some("imported"));
+    assert!(names(ui).contains(&"New Game".into()));
+    pump(500);
+    shot(ui, "added");
+    ui.navigation.pop();
+    ui.sidebar.select(None);
+
+    let temporary = fs::read_dir(root.join("covers")).unwrap().flatten();
+    let temporary: Vec<_> = temporary
+        .filter(|e| e.path().extension().unwrap() == "tmp")
+        .collect();
+    assert!(temporary.is_empty(), "{temporary:?}");
+}
+
+fn layout(ui: &Rc<MainWindow>) {
+    action(ui, "sidebar", None);
+    pump(400);
     for (width, columns) in [(500, 2), (700, 3), (900, 4), (1170, 5)] {
         ui.window.set_default_size(width, 795);
-        wait("columns to fit", || ui.grid.max_columns() == columns);
+        wait("columns to fit", || ui.shelf.grid.max_columns() == columns);
     }
+    ui.window.set_default_size(420, 795);
+    wait("a narrow window", || ui.split.is_collapsed());
+    action(ui, "details", Some("played"));
+    pump(600);
+    assert!(ui.details.title.width() <= 420 && ui.window.width() <= 420);
+    shot(ui, "narrow");
+    ui.navigation.pop();
+    ui.window.set_default_size(1170, 795);
+    wait("a wide window", || !ui.split.is_collapsed());
+    assert!(!ui.split.shows_sidebar(), "it was closed before");
+}
 
-    ui.window.close();
-    println!("ui: ok");
+fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path) {
+    let dialog = ui.preferences();
+    wait("the preferences", || dialog.dialog.is_mapped());
+    pump(400);
+    shot(&ui, "preferences");
+    dialog.cover_launches_game.set_active(true);
+    assert!(Settings::load(root.join("settings.json")).cover_launches_game);
+    fs::remove_file(root.join("ran")).unwrap();
+    pump(200);
+    click(&ui, "Alpha");
+    wait("a click to play", || root.join("ran").exists());
+
+    let before = names(&ui);
+    dialog.remove_all.emit_by_name::<()>("activated", &[]);
+    wait("an empty library", || {
+        ui.shelf.stack.visible_child_name().as_deref() == Some("empty")
+            && !dialog.dialog.is_mapped()
+    });
+    pump(300);
+    shot(&ui, "empty");
+    action(&ui, "undo", None);
+    assert_eq!(names(&ui), before);
+
+    // Another window finds everything as it was left
+    let window = ui.window.clone();
+    window.close();
+    let weak = Rc::downgrade(&ui);
+    drop(ui);
+    pump(300);
+    assert!(weak.upgrade().is_none(), "the closed window leaks");
+    let ui = open(app, root);
+    assert_eq!(names(&ui), before);
+
+    let dialog = ui.preferences();
+    dialog.exit_after_launch.set_active(true);
+    dialog.dialog.force_close();
+    wait("the preferences to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+    action(&ui, "launch", Some("none"));
+    wait("the window to close", || !ui.window.is_visible());
+}
+
+fn action(ui: &MainWindow, name: &str, target: Option<&str>) {
+    let target = target.map(|target| target.to_variant());
+    WidgetExt::activate_action(&ui.window, &format!("win.{name}"), target.as_ref()).unwrap();
+}
+
+fn click(ui: &MainWindow, name: &str) {
+    let position = names(ui).iter().position(|shown| shown == name).unwrap() as u32;
+    ui.shelf.grid.emit_by_name::<()>("activate", &[&position]);
+}
+
+fn focus(ui: &MainWindow) -> Option<gtk::Widget> {
+    GtkWindowExt::focus(&ui.window)
+}
+
+fn file(root: &Path, id: &str) -> Value {
+    let text = fs::read(root.join(format!("games/{id}.json"))).unwrap();
+    serde_json::from_slice(&text).unwrap()
+}
+
+fn rows(ui: &MainWindow) -> Vec<String> {
+    let texts = labels(ui.sidebar.list.upcast_ref());
+    texts.chunks(2).map(|row| row.join(" ")).collect()
+}
+
+fn labels(widget: &gtk::Widget) -> Vec<String> {
+    descendants::<gtk::Label>(widget)
+        .iter()
+        .map(|label| label.label().into())
+        .collect()
+}
+
+fn cards(widget: &gtk::Widget) -> Vec<Card> {
+    descendants(widget)
+}
+
+fn descendants<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Vec<T> {
+    let mut found = Vec::new();
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        match widget.clone().downcast::<T>() {
+            Ok(widget) => found.push(widget),
+            Err(other) => found.extend(descendants(&other)),
+        }
+        child = widget.next_sibling();
+    }
+    found
+}
+
+fn picture(color: [u8; 3], width: i32, height: i32) -> gdk::Texture {
+    let pixels = color
+        .iter()
+        .copied()
+        .cycle()
+        .take((width * height * 3) as usize)
+        .collect::<Vec<_>>();
+    let bytes = gtk::glib::Bytes::from_owned(pixels);
+    let format = gdk::MemoryFormat::R8g8b8;
+    gdk::MemoryTexture::new(width, height, format, &bytes, width as usize * 3).upcast()
 }
 
 fn write_library(root: &Path) {
     fs::create_dir_all(root.join("games")).unwrap();
     fs::create_dir_all(root.join("covers")).unwrap();
-    let ran = root.join("ran");
-    for (id, name, extra) in [
+    let run = format!("touch '{}'", root.join("ran").display());
+    for (id, name, source, extra) in [
         (
             "alpha",
             "Alpha",
-            format!(
-                r#","developer":"Studio","executable":"touch '{}'""#,
-                ran.display()
-            ),
+            "imported",
+            json!({"developer": "Studio", "executable": run}),
         ),
-        ("beta", "The Beta", r#","executable":"true""#.into()),
-        ("corrupt", "Corrupt", r#","executable":"true""#.into()),
-        ("none", "No Cover", r#","executable":"true""#.into()),
+        (
+            "beta",
+            "The Beta",
+            "heroic_gog",
+            json!({"emulator": "kept"}),
+        ),
+        ("corrupt", "Corrupt", "heroic_epic", json!({})),
+        ("none", "No Cover", "imported", json!({})),
         (
             "played",
             "Played",
-            r#","executable":"true","last_played":5"#.into(),
+            "steam",
+            json!({"last_played": 1_000_000, "developer": "Another Team"}),
         ),
-        (
-            "hidden",
-            "Hidden",
-            r#","executable":"true","hidden":true"#.into(),
-        ),
+        ("hidden", "Hidden", "imported", json!({"hidden": true})),
     ] {
-        let json = format!(r#"{{"game_id":"{id}","source":"imported","name":"{name}"{extra}}}"#);
-        fs::write(root.join(format!("games/{id}.json")), json).unwrap();
+        let mut game = json!({"game_id": id, "source": source, "name": name, "executable": "true", "added": 1_790_000_000});
+        game.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        fs::write(root.join(format!("games/{id}.json")), game.to_string()).unwrap();
     }
-    for (index, id) in ["alpha", "beta", "played"].into_iter().enumerate() {
-        let color = [[190, 60, 60], [60, 130, 190], [70, 160, 90]][index];
-        let pixels: Vec<u8> = color.iter().copied().cycle().take(200 * 300 * 3).collect();
-        let bytes = gtk::glib::Bytes::from_owned(pixels);
-        gdk::MemoryTexture::new(200, 300, gdk::MemoryFormat::R8g8b8, &bytes, 600)
-            .save_to_tiff(root.join(format!("covers/{id}.tiff")))
-            .unwrap();
+    for (id, color) in [
+        ("alpha", [190, 60, 60]),
+        ("beta", [60, 130, 190]),
+        ("played", [70, 160, 90]),
+    ] {
+        let path = root.join(format!("covers/{id}.tiff"));
+        picture(color, 200, 300).save_to_tiff(path).unwrap();
     }
     fs::write(root.join("covers/corrupt.tiff"), "garbage").unwrap();
 }
 
 fn names(ui: &MainWindow) -> Vec<String> {
-    ui.shown
-        .iter::<gtk::glib::Object>()
-        .map(|object| {
-            object
-                .unwrap()
+    let items = ui.shelf.shown.iter::<gtk::glib::Object>();
+    items
+        .map(|item| {
+            item.unwrap()
                 .downcast::<GameItem>()
                 .unwrap()
                 .game()
@@ -156,19 +481,6 @@ fn names(ui: &MainWindow) -> Vec<String> {
                 .clone()
         })
         .collect()
-}
-
-fn cards(widget: &gtk::Widget) -> Vec<Card> {
-    let mut found = Vec::new();
-    let mut child = widget.first_child();
-    while let Some(widget) = child {
-        match widget.clone().downcast::<Card>() {
-            Ok(card) => found.push(card),
-            Err(other) => found.extend(cards(&other)),
-        }
-        child = widget.next_sibling();
-    }
-    found
 }
 
 fn shot(ui: &MainWindow, name: &str) {

@@ -17,6 +17,9 @@ serde_json = "1"
 shlex = "2"
 tempfile = "3"
 
+[build-dependencies]
+glib-build-tools = "0.22"
+
 [profile.release]
 lto = true
 codegen-units = 1
