@@ -1,4 +1,10 @@
-# Lambda
+<div align="center">
+  <img src="data/icons/hicolor/scalable/apps/io.github.nergalzin.Lambda.svg" width="128" height="128" alt="The icon of Lambda">
+
+  <h1>Lambda</h1>
+
+  <p>Launch all your games</p>
+</div>
 
 A game launcher for Linux, written in Rust with GTK 4 and libadwaita. It is the successor of
 [Gamerdeck](https://github.com/nergalzin/gamerdeck), a fork of
@@ -243,10 +249,10 @@ virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 ## License
 
 GPL-3.0-or-later (see [LICENSE](LICENSE)), like Cartridges, on which it is based. Thanks to kramo
-and the Cartridges contributors. The icon of the app is based on the
-one of Cartridges, by kramo and contributors, modified in 2026 (GPL-3.0-or-later). The console icons
-have their own licenses: see
+and the Cartridges contributors.
+
+The icon of the app is based on the one of Cartridges, by kramo and contributors, modified in 2026
+(GPL-3.0-or-later). The console icons have their own licenses: see
 [data/consoles/README.md](data/consoles/README.md).
 
 Lambda is not affiliated with or endorsed by Valve.
-# lambda
