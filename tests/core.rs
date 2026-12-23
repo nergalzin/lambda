@@ -152,6 +152,11 @@ fn sort_orders() {
     assert_eq!(order(SortMode::Newest), [3, 0, 2, 1]);
     assert_eq!(order(SortMode::Oldest), [1, 2, 3, 0]);
     assert_eq!(order(SortMode::LastPlayed), [3, 1, 0, 2]);
+    let mut games = games;
+    (games[2].playtime, games[1].playtime) = (90, 5);
+    let mut indexes = [0, 1, 2, 3];
+    indexes.sort_by(|a, b| games[*a].compare(&games[*b], SortMode::MostPlayed));
+    assert_eq!(indexes, [2, 1, 3, 0]);
 }
 
 #[test]

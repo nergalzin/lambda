@@ -12,15 +12,17 @@ pub enum SortMode {
     Oldest,
     #[default]
     LastPlayed,
+    MostPlayed,
 }
 
 impl SortMode {
-    pub const ALL: [(Self, &str, &str); 5] = [
+    pub const ALL: [(Self, &str, &str); 6] = [
         (Self::AToZ, "a-z", "A-Z"),
         (Self::ZToA, "z-a", "Z-A"),
         (Self::Newest, "newest", "Newest"),
         (Self::Oldest, "oldest", "Oldest"),
         (Self::LastPlayed, "last_played", "Last Played"),
+        (Self::MostPlayed, "most_played", "Most Played"),
     ];
 
     pub fn id(self) -> &'static str {
@@ -46,6 +48,8 @@ pub struct Keys {
     developer: String,
     added: i64,
     last_played: i64,
+    /// In minutes. It is not in the file of the game.
+    pub playtime: u64,
 }
 
 impl Keys {
@@ -57,6 +61,7 @@ impl Keys {
             developer: game.developer.as_deref().unwrap_or_default().to_lowercase(),
             added: game.added,
             last_played: game.last_played,
+            playtime: 0,
         }
     }
 
@@ -73,6 +78,7 @@ impl Keys {
             SortMode::Newest => other.added.cmp(&self.added).then(by_title),
             SortMode::Oldest => self.added.cmp(&other.added).then(by_title),
             SortMode::LastPlayed => other.last_played.cmp(&self.last_played).then(by_title),
+            SortMode::MostPlayed => other.playtime.cmp(&self.playtime).then(by_title),
         }
     }
 }

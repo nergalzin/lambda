@@ -35,6 +35,11 @@ pub struct Game {
     /// The user chose the cover: it is not replaced by a downloaded one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_cover: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
+    /// The names of the collections it is in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collections: Vec<String>,
     /// The emulator that runs the game and its console (see `emulators`).
     #[serde(default)]
     pub emulator: Option<String>,
@@ -63,6 +68,8 @@ impl Game {
             missing: false,
             no_cover: false,
             own_cover: false,
+            favorite: false,
+            collections: Vec::new(),
             emulator: None,
             console: None,
             version: SPEC_VERSION,

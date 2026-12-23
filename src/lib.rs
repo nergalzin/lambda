@@ -16,6 +16,7 @@ pub mod launch;
 pub mod library;
 pub mod online;
 pub mod platform;
+pub mod playtime;
 pub mod query;
 pub mod search_provider;
 pub mod settings;

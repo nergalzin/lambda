@@ -10,6 +10,7 @@ use crate::covers::Covers;
 use crate::dates;
 use crate::online::protondb::Ratings;
 use crate::platform::{Icon, badge};
+use crate::playtime;
 use crate::ui::card::show_rating;
 use crate::ui::item::GameItem;
 
@@ -183,6 +184,10 @@ impl Banner {
         let played = match game.last_played {
             0 => "Never played".into(),
             date => format!("Last played: {}", dates::relative(date)),
+        };
+        let played = match item.playtime() {
+            0 => played,
+            minutes => format!("{played} · {}", playtime::describe(minutes)),
         };
         self.subtitle.set_label(&match &game.developer {
             Some(developer) => format!("{developer} · {played}"),

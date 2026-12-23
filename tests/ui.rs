@@ -21,6 +21,7 @@ use lambda::online::Services;
 use lambda::settings::{HintStyle, Settings};
 use lambda::ui::card::Card;
 use lambda::ui::item::GameItem;
+use lambda::ui::sidebar::Shown;
 use lambda::ui::window::MainWindow;
 use serde_json::{Value, json};
 
@@ -56,6 +57,7 @@ fn main() {
     online(&ui, dir.path(), &server);
     home(&ui, dir.path());
     controller(&ui, dir.path());
+    collections(&ui, dir.path());
     preferences(&app, ui, dir.path(), services);
     println!("ui: ok");
 }
@@ -127,13 +129,13 @@ fn sidebar(ui: &Rc<MainWindow>) {
     // All, added by hand, then the sources from the biggest
     assert_eq!(rows(ui), ["All Games 5", "Added 2", "Heroic 2", "Steam 1"]);
     shot(ui, "sidebar");
-    ui.sidebar.select(Some("heroic"));
+    ui.sidebar.select(&source("heroic"));
     assert_eq!(names(ui), ["The Beta", "Corrupt"]);
 
     // Hiding the games of a source one by one: its row goes away, and with it the filter
     action(ui, "hide", Some("beta"));
     assert_eq!(names(ui), ["Corrupt"]);
-    assert_eq!(ui.sidebar.selected().as_deref(), Some("heroic"));
+    assert_eq!(ui.sidebar.selected(), source("heroic"));
     action(ui, "hide", Some("corrupt"));
     assert_eq!(rows(ui), ["All Games 3", "Added 2", "Steam 1"]);
     assert_eq!(names(ui).len(), 3);
@@ -281,7 +283,7 @@ fn edit(ui: &Rc<MainWindow>, root: &Path) {
 }
 
 fn add(ui: &Rc<MainWindow>, root: &Path) {
-    ui.sidebar.select(Some("steam"));
+    ui.sidebar.select(&source("steam"));
     let editor = ui.add();
     wait("the editor", || editor.dialog.is_mapped());
     assert!(!editor.apply.is_sensitive());
@@ -314,12 +316,12 @@ fn add(ui: &Rc<MainWindow>, root: &Path) {
     assert_eq!(file(root, "imported_1")["source"], "imported");
     assert!(root.join("covers/imported_1.tiff").exists());
     // The library was showing Steam: it changes to where the game is
-    assert_eq!(ui.sidebar.selected().as_deref(), Some("imported"));
+    assert_eq!(ui.sidebar.selected(), source("imported"));
     assert!(names(ui).contains(&"New Game".into()));
     pump(500);
     shot(ui, "added");
     ui.navigation.pop();
-    ui.sidebar.select(None);
+    ui.sidebar.select(&Shown::All);
 
     let temporary = fs::read_dir(root.join("covers")).unwrap().flatten();
     let temporary: Vec<_> = temporary
@@ -885,10 +887,10 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     press(Button::DPadRight);
     assert!(name().is_some() && !in_sidebar());
     press(Button::RightTrigger);
-    assert!(ui.sidebar.selected().is_some());
+    assert_ne!(ui.sidebar.selected(), Shown::All);
     press(Button::LeftTrigger);
     press(Button::LeftTrigger);
-    assert!(ui.sidebar.selected().is_none());
+    assert_eq!(ui.sidebar.selected(), Shown::All);
     press(Button::Start);
     assert!(!ui.split.shows_sidebar());
     press(Button::Start);
@@ -1003,6 +1005,112 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     });
 }
 
+fn collections(ui: &Rc<MainWindow>, root: &Path) {
+    ui.window.set_default_size(1170, 880);
+    let collection = |name: &str| Shown::Collection(name.into());
+    let before = rows(ui);
+    action(ui, "favorite", Some("alpha"));
+    assert_eq!(file(root, "alpha")["favorite"], true);
+    assert_eq!(rows(ui)[1], "Favorites 1");
+    ui.sidebar.select(&Shown::Favorites);
+    assert_eq!(names(ui), ["Alpha"]);
+
+    // Creating one with a game, and adding another game to it
+    let dialog = ui.choose_collections(&ui.find("alpha").unwrap());
+    wait("the dialog", || dialog.dialog.is_mapped());
+    for name in ["Finish in 2027", "  ", "With Friends", "finish IN 2027"] {
+        dialog.new.set_text(name);
+        dialog.new.emit_by_name::<()>("apply", &[]);
+    }
+    assert_eq!(
+        dialog.rows.borrow().len(),
+        2,
+        "no empty names, and no twins"
+    );
+    pump(400);
+    shot(ui, "collections-dialog");
+    dialog.dialog.force_close();
+    wait("the dialog to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+    let dialog = ui.choose_collections(&ui.find("beta").unwrap());
+    dialog.rows.borrow()[0].set_active(true);
+    dialog.dialog.force_close();
+    wait("the dialog to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+    assert_eq!(
+        rows(ui)[1..4],
+        ["Favorites 1", "Finish in 2027 2", "With Friends 1"]
+    );
+    ui.sidebar.select(&collection("Finish in 2027"));
+    let shown: BTreeSet<_> = names(ui).into_iter().collect();
+    assert_eq!(
+        shown,
+        BTreeSet::from(["Alpha".to_owned(), "Gamma".to_owned()])
+    );
+
+    // The time Lambda counted
+    let line = json!({"game_id": "alpha", "start": 1, "seconds": 30_000});
+    fs::write(root.join("playtime.jsonl"), format!("{line}\n")).unwrap();
+    ui.refresh_playtime();
+    wait("the play time", || {
+        ui.find("alpha").unwrap().playtime() == 500
+    });
+    action(ui, "sort", Some("most_played"));
+    assert_eq!(names(ui)[0], "Alpha");
+    action(ui, "sort", Some("z-a"));
+    assert_eq!(names(ui)[0], "Gamma");
+    action(ui, "sort", Some("last_played"));
+    pump(500);
+    shot(ui, "collection");
+    action(ui, "details", Some("alpha"));
+    assert!(ui.details.dates.label().contains("Play time: 8 h 20 min"));
+    pump(600);
+    shot(ui, "collection-details");
+    ui.navigation.pop();
+    pump(500);
+
+    // Renaming and deleting, with undo
+    let (dialog, entry) = ui.edit_collection().unwrap();
+    wait("the dialog", || entry.is_mapped());
+    pump(400);
+    shot(ui, "collection-edit");
+    entry.set_text(" Someday ");
+    dialog.emit_by_name::<()>("response", &[&"rename"]);
+    dialog.force_close();
+    assert_eq!(ui.sidebar.selected(), collection("Someday"));
+    assert_eq!(names(ui).len(), 2);
+    assert_eq!(file(root, "beta")["collections"], json!(["Someday"]));
+    wait("the dialog to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+    let (dialog, _) = ui.edit_collection().unwrap();
+    dialog.emit_by_name::<()>("response", &[&"delete"]);
+    dialog.force_close();
+    assert_eq!(ui.sidebar.collections(), ["With Friends"]);
+    assert_eq!(ui.sidebar.selected(), Shown::All);
+    assert!(file(root, "beta").get("collections").is_none());
+    action(ui, "undo", None);
+    assert_eq!(ui.sidebar.collections(), ["Someday", "With Friends"]);
+
+    // As it was
+    for id in ["alpha", "beta"] {
+        let dialog = ui.choose_collections(&ui.find(id).unwrap());
+        dialog
+            .rows
+            .borrow()
+            .iter()
+            .for_each(|row| row.set_active(false));
+        dialog.dialog.force_close();
+        wait("the dialog to close", || {
+            ui.window.visible_dialog().is_none()
+        });
+    }
+    action(ui, "favorite", Some("alpha"));
+    assert_eq!(rows(ui), before);
+}
+
 fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path, services: Services) {
     let dialog = ui.preferences();
     wait("the preferences", || dialog.dialog.is_mapped());
@@ -1044,6 +1152,10 @@ fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path, services
     });
     action(&ui, "launch", Some("none"));
     wait("the window to close", || !ui.window.is_visible());
+}
+
+fn source(name: &str) -> Shown {
+    Shown::Source(name.into())
 }
 
 fn action(ui: &MainWindow, name: &str, target: Option<&str>) {

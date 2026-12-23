@@ -93,7 +93,7 @@ The ID is the name of its file in `games/`, without `.json`.
 | Ctrl+F | Search |
 | Ctrl+N | Add a game |
 | Ctrl+I | Import games |
-| Ctrl+Z | Undo an import, hiding or removing |
+| Ctrl+Z | Undo an import, hiding, removing, or changing a collection |
 | Ctrl+H | Show the hidden games |
 | F9 | Show or hide the list of sources |
 | Delete | Remove the game of the page |
@@ -101,6 +101,29 @@ The ID is the name of its file in `games/`, without `.json`.
 | Ctrl+Q | Quit |
 
 Removing a game only marks its file as removed (`"removed": true`); the file and the cover stay.
+
+## Favorites and collections
+
+The menu of a game, and the buttons of its page, add it to the favorites and to your collections. A
+game can be in many. "Collections…" also creates new ones. Both appear in the sidebar.
+
+To rename or delete a collection, open it and use the pencil on top. Its games stay in the library.
+A collection goes away with its last game.
+
+## Play time
+
+The page of a game and the banner show how long you played it, and the menu can sort by it.
+
+- **Steam, Lutris, Heroic and Faugus** count it themselves. Lambda reads their numbers from this
+  computer, without the internet, so they include what you played before. With more than one Steam
+  account, it is the one used last.
+- **Games that Lambda starts itself** (desktop entries, RetroArch, Legendary, Flatpak games and the
+  ones you add) are counted from now on, also with the window closed. Less than a minute does not
+  count. They are kept in `playtime.jsonl`, in the folder of the library.
+- **Bottles and itch** games have no play time.
+
+In the Flatpak, a game that is started by a desktop entry has no play time either, because Lambda
+cannot see when it ends.
 
 ## Use a controller
 
@@ -183,6 +206,7 @@ virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 | `src/gamepad.rs` | Reading controllers, and what each button means |
 | `src/host.rs` | Files and programs outside of the Flatpak |
 | `src/search_provider.rs` | The search of GNOME |
+| `src/playtime.rs` | Reading and counting the play time |
 | `src/artwork.rs` | Turning images into covers and blurred backdrops |
 | `src/covers.rs` | Decoding covers in the background, with a 64 MB cache |
 | `src/ui/window.rs` | The window: it owns the games and everything that changes them |
@@ -190,6 +214,7 @@ virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 | `src/ui/sidebar.rs`, `details.rs`, `editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The other parts of the window |
 | `src/ui/home.rs`, `banner.rs`, `rail.rs` | What is above the library |
 | `src/ui/controller.rs`, `hints.rs` | Moving with a controller, and the legend |
+| `src/ui/collections.rs` | Favorites and collections |
 | `src/ui/online.rs` | What the window does with the online services |
 | `examples/bench.rs` | Start time, memory and search time of a given library |
 | `examples/scan.rs` | Prints what an import would find, without changing anything |

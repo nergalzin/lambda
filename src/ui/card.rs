@@ -22,6 +22,7 @@ mod imp {
     pub struct Card {
         pub cover: gtk::Picture,
         pub title: gtk::Label,
+        pub star: gtk::Image,
         /// Does what a click on the card does not: play, or show the details
         pub button: gtk::Button,
         pub menu: gtk::MenuButton,
@@ -207,7 +208,13 @@ impl Card {
         imp.title.set_margin_bottom(15);
         imp.title.set_margin_start(12);
         imp.title.set_margin_end(12);
-        self.append(&imp.title);
+        imp.star.set_icon_name(Some("starred-symbolic"));
+        imp.star.set_tooltip_text(Some("Favorite"));
+        imp.star.set_margin_end(12);
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        line.append(&imp.title);
+        line.append(&imp.star);
+        self.append(&line);
     }
 
     pub fn bind(&self, item: &GameItem) {
@@ -298,6 +305,7 @@ impl Card {
         let game = item.game();
         let id = game.game_id.clone();
         imp.title.set_label(&game.name);
+        imp.star.set_visible(game.favorite);
         let click = if imp.click_launches.get() {
             "win.details"
         } else {
@@ -372,6 +380,15 @@ impl Card {
         };
         let section = gio::Menu::new();
         section.append_item(&entry("Details", "win.details"));
+        section.append_item(&entry(
+            if game.favorite {
+                "Remove From Favorites"
+            } else {
+                "Add to Favorites"
+            },
+            "win.favorite",
+        ));
+        section.append_item(&entry("Collections…", "win.collections"));
         section.append_item(&entry("Edit", "win.edit"));
         section.append_item(&entry(
             if game.hidden { "Unhide" } else { "Hide" },

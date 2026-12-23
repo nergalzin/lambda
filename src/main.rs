@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
@@ -11,7 +12,7 @@ use lambda::library::Library;
 use lambda::online::Services;
 use lambda::settings::Settings;
 use lambda::ui::window::MainWindow;
-use lambda::{APP_ID, gamepad, launch, search_provider};
+use lambda::{APP_ID, gamepad, launch, playtime, search_provider};
 
 fn library() -> Library {
     Library::new(glib::user_data_dir().join("lambda"))
@@ -24,7 +25,7 @@ fn launch_only(id: &str) -> Result<(), String> {
     let game = games
         .find(|game| game.game_id == id)
         .ok_or_else(|| format!("there is no game with the id {id}"))?;
-    launch::run(&game.executable, &glib::home_dir()).map_err(|error| error.to_string())?;
+    launch::play(&game, library.root()).map_err(|error| error.to_string())?;
     let played = Game {
         last_played: now(),
         ..game
@@ -32,7 +33,32 @@ fn launch_only(id: &str) -> Result<(), String> {
     library.save(&played).map_err(|error| error.to_string())
 }
 
+/// `--track FOLDER ID COMMAND`, which only this app uses (see `playtime`).
+fn track() -> Option<glib::ExitCode> {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next()? != "--track" {
+        return None;
+    }
+    let root = arguments.next()?;
+    let (id, command) = (arguments.next()?, arguments.next()?);
+    let result = playtime::track(
+        Path::new(&root),
+        id.to_str()?,
+        command.to_str()?,
+        playtime::SHORTEST,
+    );
+    if let Err(error) = result {
+        eprintln!("Couldn't run the game: {error}");
+        return Some(glib::ExitCode::FAILURE);
+    }
+    Some(glib::ExitCode::SUCCESS)
+}
+
 fn main() -> glib::ExitCode {
+    if let Some(code) = track() {
+        return code;
+    }
+    launch::enable_tracking();
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)

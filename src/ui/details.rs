@@ -12,6 +12,7 @@ use crate::covers::Covers;
 use crate::dates;
 use crate::online::protondb::Ratings;
 use crate::platform::{Icon, badge};
+use crate::playtime;
 use crate::ui::card::show_rating;
 use crate::ui::item::GameItem;
 
@@ -37,6 +38,7 @@ pub struct Details {
     pub dates: gtk::Label,
     pub play: gtk::Button,
     pub hide: gtk::Button,
+    pub favorite: gtk::Button,
     pub client: gtk::Button,
     pub rating: gtk::Button,
     pub backdrop: gtk::Picture,
@@ -107,7 +109,9 @@ impl Details {
             .spacing(6)
             .valign(gtk::Align::Center)
             .build();
-        for widget in [&edit, &hide, &remove, &client] {
+        let favorite = button("non-starred-symbolic", "", "win.favorite");
+        let collections = button("user-bookmarks-symbolic", "Collections", "win.collections");
+        for widget in [&favorite, &collections, &edit, &hide, &remove, &client] {
             small.append(widget);
         }
         small.append(&search);
@@ -204,6 +208,8 @@ impl Details {
             dates,
             buttons: vec![
                 play.clone(),
+                favorite.clone(),
+                collections,
                 edit,
                 hide.clone(),
                 remove,
@@ -211,6 +217,7 @@ impl Details {
                 rating.clone(),
             ],
             rating,
+            favorite,
             player: RefCell::default(),
             ratings: ratings.clone(),
             changed: RefCell::default(),
@@ -279,16 +286,13 @@ impl Details {
         self.developer
             .set_label(game.developer.as_deref().unwrap_or_default());
         self.developer.set_visible(game.developer.is_some());
-        let last_played = match game.last_played {
-            0 => "Never".into(),
-            date => dates::relative(date),
+        let (icon, tooltip) = if game.favorite {
+            ("starred-symbolic", "Remove From Favorites")
+        } else {
+            ("non-starred-symbolic", "Add to Favorites")
         };
-        let last_played = format!("Last played: {last_played}");
-        self.dates.set_label(&match game.added {
-            0 => last_played,
-            date => format!("Added: {}   {last_played}", dates::relative(date)),
-        });
-
+        self.favorite.set_icon_name(icon);
+        self.favorite.set_tooltip_text(Some(tooltip));
         let (icon, tooltip) = if game.hidden {
             ("view-reveal-symbolic", "Unhide")
         } else {
@@ -313,13 +317,33 @@ impl Details {
 
         self.stop_listening();
         self.show_rating(item);
+        self.show_dates(item);
         let handler = item.connect_changed(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |item| this.show_rating(item)
+            move |item| {
+                this.show_rating(item);
+                this.show_dates(item);
+            }
         ));
         self.changed.replace(Some((item.clone(), handler)));
         self.ratings.request(item);
+    }
+
+    fn show_dates(&self, item: &GameItem) {
+        let game = item.game();
+        let last_played = match game.last_played {
+            0 => "Never".into(),
+            date => dates::relative(date),
+        };
+        let mut text = format!("Last played: {last_played}");
+        if game.added != 0 {
+            text = format!("Added: {}   {text}", dates::relative(game.added));
+        }
+        if item.playtime() > 0 {
+            text = format!("{text}\nPlay time: {}", playtime::describe(item.playtime()));
+        }
+        self.dates.set_label(&text);
     }
 
     fn show_rating(&self, item: &GameItem) {

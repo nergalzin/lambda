@@ -93,7 +93,7 @@ fn values<'a>(text: &'a str, key: &'a str) -> impl Iterator<Item = String> + 'a 
 }
 
 /// The first quoted text of a line, and what comes after it.
-fn quoted(line: &str) -> Option<(String, &str)> {
+pub(crate) fn quoted(line: &str) -> Option<(String, &str)> {
     let start = line.find('"')? + 1;
     let mut text = String::new();
     let mut characters = line[start..].char_indices();

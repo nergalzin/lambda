@@ -20,6 +20,10 @@ impl Library {
         Self { root }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn covers_dir(&self) -> PathBuf {
         self.root.join("covers")
     }

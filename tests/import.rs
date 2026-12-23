@@ -36,16 +36,19 @@ impl Home {
         self.write(path, content.to_string());
     }
 
-    fn scan(&self, source: Source) -> Scan {
-        let places = Places {
+    fn places(&self) -> Places {
+        Places {
             home: self.path(""),
             data: self.path(".local/share"),
             config: self.path(".config"),
             system_data: vec![self.path("usr/share")],
             system_flatpak: self.path("var/lib/flatpak"),
             programs: vec![self.path("bin")],
-        };
-        scan(source, &self.settings, &places, 7)
+        }
+    }
+
+    fn scan(&self, source: Source) -> Scan {
+        scan(source, &self.settings, &self.places(), 7)
     }
 
     /// Steam with these library folders.
@@ -432,4 +435,62 @@ fn games_learn_their_emulator() {
             .learn
             .is_empty()
     );
+}
+
+#[test]
+fn play_time_of_the_launchers_and_of_lambda() {
+    let mut home = Home::new();
+    home.steam(&[&home.path(STEAM)]);
+    let config = |minutes: u32| {
+        format!(
+            "\"UserLocalConfigStore\"\n{{\n\"Software\"\n{{\n\"Valve\"\n{{\n\"Steam\"\n{{\n\"apps\"\n{{\n\"10\"\n{{\n\
+             \"LastPlayed\" \"1\"\n\"Playtime2wks\" \"3\"\n\"Playtime\" \"{minutes}\"\n\"cloud\"\n{{\n\"Playtime\" \"9\"\n}}\n}}\n\
+             \"20\"\n{{\n\"Playtime\" \"0\"\n}}\n}}\n}}\n}}\n}}\n\"Other\"\n{{\n\"30\"\n{{\n\"Playtime\" \"7\"\n}}\n}}\n}}\n"
+        )
+    };
+    home.write(".steam/steam/userdata/1/config/localconfig.vdf", config(5));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    home.write(
+        ".steam/steam/userdata/2/config/localconfig.vdf",
+        config(500),
+    );
+    home.json(".config/heroic/config.json", json!({}));
+    home.json(
+        ".config/heroic/store/timestamp.json",
+        json!({"g1": {"totalPlayed": 42}, "bad": 1}),
+    );
+    home.json(
+        ".local/share/faugus-launcher/games.json",
+        json!([{"gameid": "a", "title": "A", "playtime": 7265}, {"gameid": "b", "title": "B"}]),
+    );
+    fs::create_dir_all(home.path(".local/share/lutris")).unwrap();
+    Connection::open(home.path(".local/share/lutris/pga.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE games (id INTEGER PRIMARY KEY, runner TEXT, playtime REAL);
+             INSERT INTO games VALUES (1, 'wine', 1.5), (2, 'wine', NULL);",
+        )
+        .unwrap();
+    home.write(
+        "library/playtime.jsonl",
+        "{\"game_id\":\"desktop_x\",\"start\":1,\"seconds\":90}\n{\"game_id\":\"des\n\
+         {\"game_id\":\"desktop_x\",\"start\":2,\"seconds\":150}\n",
+    );
+    let read =
+        |home: &Home| lambda::playtime::read(&home.path("library"), &home.settings, &home.places());
+    let found = read(&home);
+    for (id, minutes) in [
+        ("steam_10", 500),
+        ("lutris_wine_1", 90),
+        ("faugus_a", 121),
+        ("heroic_gog_g1", 42),
+        ("desktop_x", 4),
+    ] {
+        assert_eq!(found.get(id), Some(&minutes), "{id}");
+    }
+    for id in ["steam_20", "steam_30", "faugus_b", "lutris_wine_2"] {
+        assert_eq!(found.get(id), None, "{id}");
+    }
+    home.settings.disabled.insert("steam".into());
+    assert_eq!(read(&home).get("steam_10"), None);
 }

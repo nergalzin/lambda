@@ -54,9 +54,27 @@ impl GameItem {
     }
 
     pub fn set_game(&self, game: Game) {
-        self.imp().keys.replace(Keys::new(&game));
+        let playtime = self.playtime();
+        let mut keys = Keys::new(&game);
+        keys.playtime = playtime;
+        self.imp().keys.replace(keys);
         self.imp().game.replace(Some(game));
         self.changed();
+    }
+
+    /// In minutes, 0 if it is not known.
+    pub fn playtime(&self) -> u64 {
+        self.imp().keys.borrow().playtime
+    }
+
+    /// Returns whether it changed.
+    pub fn set_playtime(&self, minutes: u64) -> bool {
+        if self.playtime() == minutes {
+            return false;
+        }
+        self.imp().keys.borrow_mut().playtime = minutes;
+        self.changed();
+        true
     }
 
     /// Tell the cards that show this game to draw it again.

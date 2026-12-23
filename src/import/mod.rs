@@ -6,9 +6,9 @@
 
 mod desktop;
 mod heroic;
-mod launchers;
+pub(crate) mod launchers;
 mod not_games;
-mod steam;
+pub(crate) mod steam;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -330,7 +330,7 @@ pub fn scan(source: Source, settings: &ImportSettings, places: &Places, now: i64
 }
 
 /// What the functions that read a launcher get.
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     root: &'a Path,
     settings: &'a ImportSettings,
     places: &'a Places,

@@ -1,7 +1,7 @@
 //! The main window: it owns the games and everything that changes them.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -14,7 +14,8 @@ use crate::import::{self, Places, Plan, Scan, Source};
 use crate::library::Library;
 use crate::online::Services;
 use crate::online::protondb::Ratings;
-use crate::platform::{badge, base_source, client_command};
+use crate::platform::{badge, client_command};
+use crate::playtime;
 use crate::query::SortMode;
 use crate::settings::{HintMode, HintStyle, Settings};
 use crate::ui::banner::Banner;
@@ -28,7 +29,7 @@ use crate::ui::online::CoverJob;
 use crate::ui::preferences::Preferences;
 use crate::ui::rail::Rail;
 use crate::ui::shelf::{Shelf, sorted};
-use crate::ui::sidebar::Sidebar;
+use crate::ui::sidebar::{Shown, Sidebar};
 use crate::{APP_ID, launch};
 
 /// Something Ctrl+Z or the button of a toast can take back.
@@ -36,6 +37,8 @@ pub(super) enum Undo {
     /// The game was hidden or shown
     Hide(String),
     Remove(Vec<Game>),
+    /// The collections some games were in
+    Collections(Vec<(String, Vec<String>)>),
     Import {
         added: HashSet<String>,
         /// Games that had been missing
@@ -66,13 +69,17 @@ pub struct MainWindow {
     pub(super) pointed: RefCell<Option<GameItem>>,
     pub(super) library_page: adw::NavigationPage,
     pub(super) hidden_page: adw::NavigationPage,
+    edit_collection: gtk::Button,
     toasts: adw::ToastOverlay,
     last_toast: RefCell<Option<adw::Toast>>,
     pub(super) games: gio::ListStore,
     sorter: gtk::CustomSorter,
     sort: Rc<Cell<SortMode>>,
-    /// The source chosen in the sidebar, `None` for all
-    source: Rc<RefCell<Option<String>>>,
+    /// What was chosen in the sidebar
+    chosen: Rc<RefCell<Shown>>,
+    /// The minutes each game was played
+    playtime: RefCell<HashMap<String, u64>>,
+    reading_playtime: Cell<bool>,
     /// What can be undone, the last one at the end, each with its toast
     undo: RefCell<Vec<(adw::Toast, Undo)>>,
     pub(super) settings: RefCell<Settings>,
@@ -119,7 +126,7 @@ impl MainWindow {
             }
         ));
         let sorted = sorted(&games, &sorter);
-        let source = Rc::new(RefCell::new(None::<String>));
+        let chosen = Rc::new(RefCell::new(Shown::All));
 
         let import = gtk::Button::builder()
             .label("Import")
@@ -134,14 +141,10 @@ impl MainWindow {
             &ratings,
             glib::clone!(
                 #[strong]
-                source,
+                chosen,
                 move |item| {
                     let game = item.game();
-                    let wanted = source.borrow();
-                    !game.hidden
-                        && wanted
-                            .as_ref()
-                            .is_none_or(|wanted| wanted == base_source(&game.source))
+                    !game.hidden && chosen.borrow().has(&game)
                 }
             ),
             &adw::StatusPage::builder()
@@ -194,6 +197,14 @@ impl MainWindow {
                 .menu_model(&add_menu())
                 .build(),
         );
+
+        let edit_collection = gtk::Button::builder()
+            .icon_name("document-edit-symbolic")
+            .tooltip_text("Edit Collection")
+            .action_name("win.edit-collection")
+            .visible(false)
+            .build();
+        shelf.header.pack_start(&edit_collection);
 
         let library_page = adw::NavigationPage::new(&split, "All Games");
         let hidden_page = adw::NavigationPage::new(&hidden_shelf.view, "Hidden Games");
@@ -272,12 +283,15 @@ impl MainWindow {
             pointed: RefCell::default(),
             library_page,
             hidden_page,
+            edit_collection,
             toasts,
             last_toast: RefCell::default(),
             games,
             sorter,
             sort,
-            source,
+            chosen,
+            playtime: RefCell::default(),
+            reading_playtime: Cell::default(),
             undo: RefCell::default(),
             settings: RefCell::new(settings),
             places,
@@ -297,6 +311,7 @@ impl MainWindow {
     pub fn present(self: &Rc<Self>) {
         self.window.present();
         self.shelf.grid.grab_focus();
+        self.refresh_playtime();
         if self.settings.borrow().import.automatic {
             self.import(true);
         }
@@ -306,10 +321,11 @@ impl MainWindow {
         self.sidebar.connect_selected(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |source| {
-                let title = source.map_or("All Games", crate::platform::source_name);
-                this.library_page.set_title(title);
-                this.source.replace(source.map(str::to_owned));
+            move |chosen| {
+                this.library_page.set_title(chosen.title());
+                this.edit_collection
+                    .set_visible(matches!(chosen, Shown::Collection(_)));
+                this.chosen.replace(chosen);
                 this.shelf.refilter();
                 if this.split.is_collapsed() {
                     this.split.set_show_sidebar(false);
@@ -323,6 +339,17 @@ impl MainWindow {
             move |split| {
                 let wanted = this.settings.borrow().show_sidebar;
                 split.set_show_sidebar(wanted && !split.is_collapsed());
+            }
+        ));
+
+        // Back from a game, probably
+        self.window.connect_is_active_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |window| {
+                if window.is_active() {
+                    this.refresh_playtime();
+                }
             }
         ));
 
@@ -413,6 +440,10 @@ impl MainWindow {
             on_game("edit", Self::edit),
             on_game("hide", Self::toggle_hidden),
             on_game("remove", Self::remove),
+            on_game("favorite", Self::toggle_favorite),
+            on_game("collections", |this, item| {
+                this.choose_collections(item);
+            }),
             on_game("open-client", Self::open_client),
             on_game("point-at", |this, item| {
                 if !this.controller.was_just_used() {
@@ -432,6 +463,9 @@ impl MainWindow {
                 this.add();
             }),
             simple("import", |this| this.import(false)),
+            simple("edit-collection", |this| {
+                this.edit_collection();
+            }),
             simple("undo", |this| {
                 let last = this.undo.borrow_mut().pop();
                 if let Some((toast, undo)) = last {
@@ -544,7 +578,7 @@ impl MainWindow {
 
     pub(super) fn launch(self: &Rc<Self>, item: &GameItem) {
         let mut game = item.game().clone();
-        if let Err(error) = launch::run(&game.executable, &glib::home_dir()) {
+        if let Err(error) = launch::play(&game, self.library.root()) {
             self.toast(&format!("Couldn't launch {}: {error}", game.name));
             return;
         }
@@ -662,7 +696,12 @@ impl MainWindow {
                     missing: false,
                     ..game
                 };
-                self.save(&game).then(|| GameItem::new(game))
+                self.save(&game).then(|| {
+                    let minutes = self.playtime.borrow().get(&game.game_id).copied();
+                    let item = GameItem::new(game);
+                    item.set_playtime(minutes.unwrap_or(0));
+                    item
+                })
             })
             .collect();
         self.games.extend_from_slice(&items);
@@ -675,6 +714,20 @@ impl MainWindow {
             Undo::Hide(id) => {
                 if let Some(item) = self.find(&id) {
                     self.set_hidden(&item);
+                }
+            }
+            Undo::Collections(before) => {
+                for (id, collections) in before {
+                    if let Some(item) = self.find(&id) {
+                        let game = item.game().clone();
+                        self.update(
+                            &item,
+                            Game {
+                                collections,
+                                ..game
+                            },
+                        );
+                    }
                 }
             }
             Undo::Remove(games) => {
@@ -760,6 +813,7 @@ impl MainWindow {
             }
         }
         self.complete_steam_games();
+        self.refresh_playtime();
         // Asking for every cover that is missing would repeat the same questions each time
         let jobs: Vec<_> = self
             .games
@@ -840,8 +894,8 @@ impl MainWindow {
                     }
                     this.games.append(&item);
                     this.update_sidebar();
-                    if this.sidebar.selected().is_some() {
-                        this.sidebar.select(Some("imported"));
+                    if this.sidebar.selected() != Shown::All {
+                        this.sidebar.select(&Shown::Source("imported".into()));
                     }
                     this.show_details(&item);
                     true
@@ -1048,16 +1102,37 @@ impl MainWindow {
     }
 
     fn update_sidebar(&self) {
-        let mut counts = BTreeMap::new();
-        for item in self.games.iter::<GameItem>().flatten() {
-            let game = item.game();
-            if !game.hidden {
-                *counts
-                    .entry(base_source(&game.source).to_owned())
-                    .or_insert(0) += 1;
-            }
+        let items: Vec<_> = self.games.iter::<GameItem>().flatten().collect();
+        let games = items.iter().map(|item| item.game());
+        self.sidebar.update(games.filter(|game| !game.hidden));
+    }
+
+    /// Ask the launchers again how long their games were played.
+    pub fn refresh_playtime(self: &Rc<Self>) {
+        if self.reading_playtime.replace(true) {
+            return;
         }
-        self.sidebar.update(&counts);
+        let root = self.library.root().to_owned();
+        let settings = self.settings.borrow().import.clone();
+        let places = self.places.clone();
+        let this = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let read = gio::spawn_blocking(move || playtime::read(&root, &settings, &places)).await;
+            let Some(this) = this.upgrade() else {
+                return;
+            };
+            this.reading_playtime.set(false);
+            this.playtime.replace(read.unwrap_or_default());
+            let items: Vec<_> = this.games.iter::<GameItem>().flatten().collect();
+            let mut changed = false;
+            for item in items {
+                let minutes = this.playtime.borrow().get(&item.id()).copied();
+                changed |= item.set_playtime(minutes.unwrap_or(0));
+            }
+            if changed && this.sort.get() == SortMode::MostPlayed {
+                this.sorter.changed(gtk::SorterChange::Different);
+            }
+        });
     }
 
     fn leave_details(&self) {

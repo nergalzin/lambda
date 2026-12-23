@@ -82,7 +82,7 @@ fn finish(scan: &mut Scan, source: &str, name: &str, result: Result<bool, String
 
 /// Run a query on a copy of a database, because its launcher may be using it.
 /// Returns whether every row could be used.
-fn for_each_row(
+pub(crate) fn for_each_row(
     database: &Path,
     query: &str,
     mut use_row: impl FnMut(&Row) -> rusqlite::Result<()>,

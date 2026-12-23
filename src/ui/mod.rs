@@ -4,6 +4,7 @@ use gtk::{gdk, gio};
 
 pub mod banner;
 pub mod card;
+pub mod collections;
 mod controller;
 pub mod details;
 pub mod editor;
