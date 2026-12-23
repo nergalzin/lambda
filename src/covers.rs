@@ -1,0 +1,151 @@
+//! Covers, decoded in the background when a card needs them.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use gtk::prelude::*;
+use gtk::{gdk, gio, glib};
+
+/// Decoded covers kept so that scrolling back is instant. Cards hold their own
+/// reference, so a cover on screen survives being dropped from here.
+const CACHE_LIMIT: usize = 64 * 1024 * 1024;
+
+pub struct Covers {
+    folder: PathBuf,
+    placeholder: Option<gdk::Texture>,
+    cache: RefCell<Cache>,
+}
+
+#[derive(Default)]
+struct Cache {
+    /// `None` is a game without a usable cover
+    entries: HashMap<String, (Option<gdk::Texture>, u64)>,
+    bytes: usize,
+    clock: u64,
+}
+
+impl Covers {
+    pub fn new(folder: PathBuf) -> Self {
+        let svg = glib::Bytes::from_static(include_bytes!("../data/library_placeholder.svg"));
+        Self {
+            folder,
+            placeholder: gdk::Texture::from_bytes(&svg).ok(),
+            cache: RefCell::default(),
+        }
+    }
+
+    pub fn placeholder(&self) -> Option<&gdk::Texture> {
+        self.placeholder.as_ref()
+    }
+
+    /// The outer `None` means that the cover was not decoded yet.
+    pub fn cached(&self, game_id: &str) -> Option<Option<gdk::Texture>> {
+        self.cache.borrow_mut().get(game_id)
+    }
+
+    pub async fn load(&self, game_id: &str) -> Option<gdk::Texture> {
+        let (folder, id) = (self.folder.clone(), game_id.to_owned());
+        let texture = gio::spawn_blocking(move || decode(&folder, &id))
+            .await
+            .ok()
+            .flatten();
+        self.cache
+            .borrow_mut()
+            .insert(game_id, texture.clone(), CACHE_LIMIT);
+        texture
+    }
+
+    /// Number of covers in the cache and their size in bytes.
+    pub fn stats(&self) -> (usize, usize) {
+        let cache = self.cache.borrow();
+        (cache.entries.len(), cache.bytes)
+    }
+}
+
+fn decode(folder: &Path, game_id: &str) -> Option<gdk::Texture> {
+    let path = ["gif", "tiff"]
+        .map(|extension| folder.join(format!("{game_id}.{extension}")))
+        .into_iter()
+        .find(|path| path.is_file())?;
+    gdk::Texture::from_filename(&path)
+        .inspect_err(|error| eprintln!("Unusable cover {}: {error}", path.display()))
+        .ok()
+}
+
+fn size(texture: &Option<gdk::Texture>) -> usize {
+    texture
+        .as_ref()
+        .map_or(0, |t| t.width() as usize * t.height() as usize * 4)
+}
+
+impl Cache {
+    fn get(&mut self, game_id: &str) -> Option<Option<gdk::Texture>> {
+        self.clock += 1;
+        let (texture, used) = self.entries.get_mut(game_id)?;
+        *used = self.clock;
+        Some(texture.clone())
+    }
+
+    fn insert(&mut self, game_id: &str, texture: Option<gdk::Texture>, limit: usize) {
+        self.clock += 1;
+        self.bytes += size(&texture);
+        if let Some((old, _)) = self
+            .entries
+            .insert(game_id.to_owned(), (texture, self.clock))
+        {
+            self.bytes -= size(&old);
+        }
+        while self.bytes > limit {
+            let oldest = self
+                .entries
+                .iter()
+                .filter(|(_, (texture, _))| texture.is_some())
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(id, _)| id.clone());
+            let Some((texture, _)) = oldest.and_then(|id| self.entries.remove(&id)) else {
+                break;
+            };
+            self.bytes -= size(&texture);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texture() -> Option<gdk::Texture> {
+        let bytes = glib::Bytes::from_owned(vec![0u8; 10 * 10 * 4]);
+        let format = gdk::MemoryFormat::R8g8b8a8;
+        Some(gdk::MemoryTexture::new(10, 10, format, &bytes, 40).upcast())
+    }
+
+    #[test]
+    fn cache_drops_the_least_recently_used() {
+        let mut cache = Cache::default();
+        cache.insert("a", texture(), 800);
+        cache.insert("b", texture(), 800);
+        cache.get("a");
+        cache.insert("c", texture(), 800);
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("b").is_none());
+        assert_eq!(cache.bytes, 800);
+    }
+
+    #[test]
+    fn replacing_a_cover_does_not_count_it_twice() {
+        let mut cache = Cache::default();
+        cache.insert("a", texture(), 800);
+        cache.insert("a", texture(), 800);
+        assert_eq!(cache.bytes, 400);
+    }
+
+    #[test]
+    fn a_corrupt_cover_is_no_cover() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("x.tiff"), b"garbage").unwrap();
+        assert!(decode(folder.path(), "x").is_none());
+        assert!(decode(folder.path(), "missing").is_none());
+    }
+}

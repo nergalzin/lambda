@@ -1,0 +1,11 @@
+/* 15 px around the library, 12 px between cards */
+gridview.library {
+  padding: 9px;
+  background: none;
+}
+
+gridview.library > child {
+  padding: 6px;
+  background: none;
+  border-radius: 18px;
+}
