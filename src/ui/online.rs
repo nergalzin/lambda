@@ -8,6 +8,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
+use crate::art;
 use crate::artwork::NewCover;
 use crate::game::Game;
 use crate::import::Image;
@@ -73,13 +74,9 @@ impl MainWindow {
         self.save_settings();
         if old.protondb != online.protondb {
             self.ratings.set_enabled(online.protondb);
-            // The cards ask for their rating when they are built
-            let launches = self.settings.borrow().cover_launches_game;
-            for shelf in [&self.shelf, &self.hidden_shelf] {
-                shelf.set_click_launches(launches);
-            }
-            if let Some(item) = self.details.item() {
-                self.details.show(&item, &self.covers);
+            if let Some(item) = self.hero.item() {
+                self.ratings.request(&item);
+                item.changed();
             }
         }
         if online.steam && !old.steam {
@@ -93,7 +90,7 @@ impl MainWindow {
             return;
         }
         let ids: Vec<_> = self
-            .games
+            .all
             .iter::<GameItem>()
             .flatten()
             .filter(|item| item.game().developer.is_none())
@@ -171,7 +168,7 @@ impl MainWindow {
             return;
         }
         let jobs = self
-            .games
+            .all
             .iter::<GameItem>()
             .flatten()
             .map(|item| CoverJob { item, image: None })
@@ -237,6 +234,7 @@ impl MainWindow {
     async fn make_cover(self: &Rc<Self>, job: CoverJob, run: &CoverRun, replace: bool) {
         let game = job.item.game().clone();
         let online = self.settings.borrow().online.clone();
+        self.make_art(&job.item, &game, run).await;
         let had = self.covers.exists(&game.game_id);
         let can_replace = replace && online.uses_sgdb() && online.sgdb_prefer && !game.own_cover;
         if game.no_cover || (had && !can_replace) {
@@ -262,7 +260,7 @@ impl MainWindow {
             let now = job.item.game();
             let chosen =
                 now.no_cover || now.own_cover || (!had && self.covers.exists(&game.game_id));
-            if chosen || self.games.find(&job.item).is_none() {
+            if chosen || self.all.find(&job.item).is_none() {
                 return;
             }
         }
@@ -274,9 +272,7 @@ impl MainWindow {
             }
         }
         job.item.changed();
-        if self.details.item().as_ref() == Some(&job.item) {
-            self.details.show(&job.item, &self.covers);
-        }
+        self.image_changed(&job.item);
     }
 
     async fn own_image(&self, game: &Game, image: Option<Image>) -> Option<NewCover> {
@@ -294,12 +290,7 @@ impl MainWindow {
         if !online.uses_sgdb() || run.stopped.borrow().is_some() {
             return None;
         }
-        let request = steamgriddb::Request {
-            key: online.sgdb_key,
-            name: game.name.clone(),
-            steam_id: steam_id(game).map(str::to_owned),
-            animated: online.sgdb_animated,
-        };
+        let request = request(&online, game);
         let scale = self.window.scale_factor();
         let result = self
             .covers
@@ -311,17 +302,68 @@ impl MainWindow {
                 return Some(cover);
             }
             Err(Failure::NotFound) => run.failures.set(0),
-            Err(Failure::Denied) => {
-                run.stopped.replace(Some(Failure::Denied));
-            }
             Err(failure) => {
                 eprintln!("No cover for {}: {failure:?}", game.game_id);
-                run.failures.set(run.failures.get() + 1);
-                if run.failures.get() >= FAILURES {
-                    run.stopped.replace(Some(failure));
-                }
+                run.failed(failure);
             }
         }
         None
+    }
+
+    /// Download the wide image of a game that has none in this computer.
+    async fn make_art(self: &Rc<Self>, item: &GameItem, game: &Game, run: &CoverRun) {
+        let (online, import) = {
+            let settings = self.settings.borrow();
+            (settings.online.clone(), settings.import.clone())
+        };
+        if !online.uses_sgdb() || run.stopped.borrow().is_some() {
+            return;
+        }
+        let (library, places) = (self.library.root().to_owned(), self.places.clone());
+        let (services, request) = (self.services.clone(), request(&online, game));
+        let game = game.clone();
+        let result = gio::spawn_blocking(move || {
+            let has_one = art::downloaded(&library, &game.game_id).is_some()
+                || art::of_steam(&places, &import, &game, &["library_hero.jpg"]).is_some();
+            if has_one {
+                return Ok(false);
+            }
+            let failed = |error: std::io::Error| Failure::Later(error.to_string());
+            let mut file = art::temporary(&library).map_err(failed)?;
+            steamgriddb::hero(&services, &request, &mut file)?;
+            if art::load(file.path()).is_none() {
+                return Err(Failure::NotFound);
+            }
+            art::install(&library, &game.game_id, file.into_temp_path()).map_err(failed)?;
+            Ok(true)
+        })
+        .await;
+        match result {
+            Ok(Ok(true)) => {
+                run.failures.set(0);
+                self.image_changed(item);
+            }
+            Ok(Ok(false) | Err(Failure::NotFound)) => {}
+            Ok(Err(failure)) => run.failed(failure),
+            Err(_) => {}
+        }
+    }
+}
+
+impl CoverRun {
+    fn failed(&self, failure: Failure) {
+        self.failures.set(self.failures.get() + 1);
+        if failure == Failure::Denied || self.failures.get() >= FAILURES {
+            self.stopped.replace(Some(failure));
+        }
+    }
+}
+
+fn request(online: &OnlineSettings, game: &Game) -> steamgriddb::Request {
+    steamgriddb::Request {
+        key: online.sgdb_key.clone(),
+        name: game.name.clone(),
+        steam_id: steam_id(game).map(str::to_owned),
+        animated: online.sgdb_animated,
     }
 }

@@ -25,6 +25,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-24">
+      <description>
+        <p>A new interface, and updates from the app.</p>
+        <ul>
+          <li>Three layouts: Stage, Split and Scroll</li>
+          <li>The image and the color of each game fill the window</li>
+          <li>Check for Updates, in the main menu</li>
+          <li>An AppImage, besides the Flatpak and the source code</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-23">
       <description>
         <p>The first version.</p>

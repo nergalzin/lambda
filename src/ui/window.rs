@@ -17,19 +17,20 @@ use crate::online::protondb::Ratings;
 use crate::platform::{badge, client_command};
 use crate::playtime;
 use crate::query::SortMode;
-use crate::settings::{HintMode, HintStyle, Settings};
-use crate::ui::banner::Banner;
+use crate::settings::{HintMode, HintStyle, Layout, Settings};
 use crate::ui::controller::Controller;
-use crate::ui::details::Details;
 use crate::ui::editor::{CoverChange, Edit, Editor};
+use crate::ui::games::{Games, sorted};
+use crate::ui::hero::Hero;
 use crate::ui::hints::HintBar;
 use crate::ui::import_page::ImportPage;
 use crate::ui::item::GameItem;
 use crate::ui::online::CoverJob;
 use crate::ui::preferences::Preferences;
-use crate::ui::rail::Rail;
-use crate::ui::shelf::{Shelf, sorted};
-use crate::ui::sidebar::{Shown, Sidebar};
+use crate::ui::stage::Stage;
+use crate::ui::tabs::Shown;
+use crate::ui::top::Top;
+use crate::update::{Install, VERSION};
 use crate::{APP_ID, launch};
 
 /// Something Ctrl+Z or the button of a toast can take back.
@@ -49,33 +50,27 @@ pub(super) enum Undo {
 
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
-    pub navigation: adw::NavigationView,
-    pub split: adw::OverlaySplitView,
-    pub sidebar: Rc<Sidebar>,
-    pub shelf: Rc<Shelf>,
-    pub hidden_shelf: Rc<Shelf>,
-    pub details: Rc<Details>,
+    pub stage: Stage,
+    pub top: Top,
+    pub hero: Rc<Hero>,
+    pub games: Rc<Games>,
+    /// What there is instead of games
+    pub empty: adw::StatusPage,
     pub covers: Rc<Covers>,
     pub library: Library,
-    pub banner: Rc<Banner>,
-    pub rail: Rail,
-    /// The banner and the row of recent games
-    pub home: gtk::Revealer,
-    pub rail_revealer: gtk::Revealer,
     pub hint_bar: HintBar,
     pub(super) controller: Controller,
-    pub(super) home_queued: Cell<bool>,
-    /// The game that will be in the banner in a moment
-    pub(super) pointed: RefCell<Option<GameItem>>,
-    pub(super) library_page: adw::NavigationPage,
-    pub(super) hidden_page: adw::NavigationPage,
-    edit_collection: gtk::Button,
+    pub(super) current_queued: Cell<bool>,
+    pub(super) art_generation: Cell<u64>,
+    /// How this copy of the app was installed
+    pub install: RefCell<Install>,
+    pub(super) checking_updates: Cell<bool>,
     toasts: adw::ToastOverlay,
     last_toast: RefCell<Option<adw::Toast>>,
-    pub(super) games: gio::ListStore,
+    pub(super) all: gio::ListStore,
     sorter: gtk::CustomSorter,
     sort: Rc<Cell<SortMode>>,
-    /// What was chosen in the sidebar
+    /// What was chosen in the tabs
     chosen: Rc<RefCell<Shown>>,
     /// The minutes each game was played
     playtime: RefCell<HashMap<String, u64>>,
@@ -83,7 +78,7 @@ pub struct MainWindow {
     /// What can be undone, the last one at the end, each with its toast
     undo: RefCell<Vec<(adw::Toast, Undo)>>,
     pub(super) settings: RefCell<Settings>,
-    places: Places,
+    pub(super) places: Places,
     pub(super) services: Services,
     pub(super) ratings: Rc<Ratings>,
     pub(super) updating_covers: Cell<bool>,
@@ -105,8 +100,8 @@ impl MainWindow {
         let sort = Rc::new(Cell::new(
             SortMode::from_id(&settings.sort).unwrap_or_default(),
         ));
-        let games = gio::ListStore::new::<GameItem>();
-        games.extend_from_slice(
+        let all = gio::ListStore::new::<GameItem>();
+        all.extend_from_slice(
             &library
                 .load()
                 .into_iter()
@@ -125,7 +120,7 @@ impl MainWindow {
                 item(a).keys().compare(&item(b).keys(), sort.get()).into()
             }
         ));
-        let sorted = sorted(&games, &sorter);
+        let sorted = sorted(&all, &sorter);
         let chosen = Rc::new(RefCell::new(Shown::All));
 
         let import = gtk::Button::builder()
@@ -134,85 +129,24 @@ impl MainWindow {
             .action_name("win.import")
             .css_classes(["pill", "suggested-action"])
             .build();
-        let shelf = Shelf::new(
-            "library",
+        let games = Games::new(
             &sorted,
             &covers,
-            &ratings,
             glib::clone!(
                 #[strong]
                 chosen,
-                move |item| {
-                    let game = item.game();
-                    !game.hidden && chosen.borrow().has(&game)
-                }
+                move |item| chosen.borrow().has(&item.game())
             ),
-            &adw::StatusPage::builder()
-                .icon_name("applications-games-symbolic")
-                .title("No Games")
-                .description("Import them from your launchers, or add them with the + button")
-                .child(&import)
-                .build(),
         );
-        let hidden_shelf = Shelf::new(
-            "hidden",
-            &sorted,
-            &covers,
-            &ratings,
-            |item| item.game().hidden,
-            &adw::StatusPage::builder()
-                .icon_name("view-conceal-symbolic")
-                .title("No Hidden Games")
-                .description("Games you hide will appear here")
-                .build(),
-        );
-        for shelf in [&shelf, &hidden_shelf] {
-            shelf.set_click_launches(settings.cover_launches_game);
-        }
+        games.set_click_launches(settings.cover_launches_game);
+        let empty = adw::StatusPage::builder().child(&import).build();
+        let top = Top::new(&add_menu(), &main_menu());
+        let hero = Hero::new(&ratings);
+        let stage = Stage::new(&top.widget, &hero, &games, &empty, settings.layout);
 
-        let sidebar = Sidebar::new();
-        let split = adw::OverlaySplitView::builder()
-            .sidebar(&sidebar.page)
-            .content(&shelf.view)
-            .sidebar_width_fraction(0.2)
-            .show_sidebar(settings.show_sidebar)
-            // Or it would open by itself when a narrow window gets wide
-            .pin_sidebar(true)
-            .build();
-        let show_sidebar = gtk::Button::builder()
-            .icon_name("sidebar-show-symbolic")
-            .tooltip_text("Toggle Sidebar")
-            .action_name("win.sidebar")
-            .build();
-        split
-            .bind_property("show-sidebar", &show_sidebar, "visible")
-            .invert_boolean()
-            .sync_create()
-            .build();
-        shelf.header.pack_start(&show_sidebar);
-        shelf.header.pack_start(
-            &gtk::MenuButton::builder()
-                .icon_name("list-add-symbolic")
-                .tooltip_text("Add Games")
-                .menu_model(&add_menu())
-                .build(),
-        );
-
-        let edit_collection = gtk::Button::builder()
-            .icon_name("document-edit-symbolic")
-            .tooltip_text("Edit Collection")
-            .action_name("win.edit-collection")
-            .visible(false)
-            .build();
-        shelf.header.pack_start(&edit_collection);
-
-        let library_page = adw::NavigationPage::new(&split, "All Games");
-        let hidden_page = adw::NavigationPage::new(&hidden_shelf.view, "Hidden Games");
-        let navigation = adw::NavigationView::new();
-        navigation.add(&library_page);
         let toasts = adw::ToastOverlay::new();
         toasts.set_vexpand(true);
-        toasts.set_child(Some(&navigation));
+        toasts.set_child(Some(&stage));
         let hint_bar = HintBar::new();
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -227,66 +161,28 @@ impl MainWindow {
             .default_height(settings.height)
             .maximized(settings.maximized)
             .width_request(360)
-            .height_request(300)
+            .height_request(340)
             .content(&content)
             .build();
-        let rail = Rail::new(&covers);
-        let rail_revealer = gtk::Revealer::builder().child(&rail.widget).build();
-        // Hidden by the breakpoints, whatever the revealer says
-        let rail_room = adw::Bin::builder().child(&rail_revealer).build();
-        let short = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-            adw::BreakpointConditionLengthType::MaxHeight,
-            820.0,
-            adw::LengthUnit::Px,
-        ));
-        short.add_setter(&rail_room, "visible", Some(&false.to_value()));
-        window.add_breakpoint(short);
-        // Only the last breakpoint that fits applies, so this one serves every page
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-            adw::BreakpointConditionLengthType::MaxWidth,
-            600.0,
-            adw::LengthUnit::Px,
-        ));
-        narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-        narrow.add_setter(&rail_room, "visible", Some(&false.to_value()));
-        let details = Details::new(&narrow, &ratings);
-        let banner = Banner::new(&covers, &ratings, &narrow);
-        let above = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .build();
-        above.append(&banner.widget);
-        above.append(&rail_room);
-        let home = gtk::Revealer::builder()
-            .transition_type(gtk::RevealerTransitionType::None)
-            .child(&above)
-            .build();
-        shelf.top.append(&home);
-        window.add_breakpoint(narrow);
 
         let this = Rc::new(Self {
             window,
-            navigation,
-            split,
-            sidebar,
-            shelf,
-            hidden_shelf,
-            details,
+            stage,
+            top,
+            hero,
+            games,
+            empty,
             covers,
             library,
-            banner,
-            rail,
-            home,
-            rail_revealer,
             hint_bar,
             controller: Controller::default(),
-            home_queued: Cell::default(),
-            pointed: RefCell::default(),
-            library_page,
-            hidden_page,
-            edit_collection,
+            current_queued: Cell::default(),
+            art_generation: Cell::default(),
+            install: RefCell::new(Install::current()),
+            checking_updates: Cell::default(),
             toasts,
             last_toast: RefCell::default(),
-            games,
+            all,
             sorter,
             sort,
             chosen,
@@ -302,43 +198,39 @@ impl MainWindow {
         });
         this.connect();
         this.add_actions(app);
-        this.update_sidebar();
-        this.connect_home();
+        this.update_tabs();
+        this.connect_current();
         this.connect_controller();
         this
     }
 
     pub fn present(self: &Rc<Self>) {
         self.window.present();
-        self.shelf.grid.grab_focus();
+        self.games.grab_focus();
         self.refresh_playtime();
         if self.settings.borrow().import.automatic {
             self.import(true);
         }
+        if self.settings.borrow().check_updates {
+            self.check_updates(true);
+        }
     }
 
     fn connect(self: &Rc<Self>) {
-        self.sidebar.connect_selected(glib::clone!(
+        self.top.tabs.connect_selected(glib::clone!(
             #[weak(rename_to = this)]
             self,
             move |chosen| {
-                this.library_page.set_title(chosen.title());
-                this.edit_collection
+                this.top
+                    .edit_collection
                     .set_visible(matches!(chosen, Shown::Collection(_)));
-                this.chosen.replace(chosen);
-                this.shelf.refilter();
-                if this.split.is_collapsed() {
-                    this.split.set_show_sidebar(false);
+                let old = this.chosen.replace(chosen);
+                this.games.refilter();
+                this.show_current();
+                if old == Shown::Hidden {
+                    // Its tab goes away, but not from inside of a click on another
+                    glib::idle_add_local_once(move || this.update_tabs());
                 }
-            }
-        ));
-
-        self.split.connect_collapsed_notify(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |split| {
-                let wanted = this.settings.borrow().show_sidebar;
-                split.set_show_sidebar(wanted && !split.is_collapsed());
             }
         ));
 
@@ -359,7 +251,7 @@ impl MainWindow {
             gtk::ShortcutTrigger::parse_string("<primary>z"),
             Some(gtk::NamedAction::new("win.undo")),
         ));
-        self.navigation.add_controller(undo);
+        self.stage.add_controller(undo);
 
         // The one strong reference: the window owns its state until it closes
         let this = RefCell::new(Some(self.clone()));
@@ -412,6 +304,19 @@ impl MainWindow {
                 }
             ))
             .build();
+        let layout = gio::ActionEntry::builder("layout")
+            .parameter_type(Some(glib::VariantTy::STRING))
+            .state(self.settings.borrow().layout.id().to_variant())
+            .activate(glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_: &Window, _, id| {
+                    if let Some(layout) = id.and_then(|id| id.str()).and_then(Layout::from_id) {
+                        this.set_layout(layout);
+                    }
+                }
+            ))
+            .build();
         // Its parameter is the address the name of the game is added to
         let web_search = gio::ActionEntry::builder("web-search")
             .parameter_type(Some(glib::VariantTy::STRING))
@@ -420,7 +325,7 @@ impl MainWindow {
                 self,
                 move |window: &Window, _, url| {
                     if let Some(url) = url.and_then(|url| url.str())
-                        && let Some(item) = this.details.item()
+                        && let Some(item) = this.hero.item()
                     {
                         let name = glib::Uri::escape_string(&item.game().name, None, true);
                         gtk::UriLauncher::new(&format!("{url}{name}")).launch(
@@ -434,9 +339,12 @@ impl MainWindow {
             .build();
         self.window.add_action_entries([
             sort,
+            layout,
             web_search,
             on_game("launch", Self::launch),
-            on_game("details", Self::show_details),
+            on_game("select", |this, item| {
+                this.games.select_game(item);
+            }),
             on_game("edit", Self::edit),
             on_game("hide", Self::toggle_hidden),
             on_game("remove", Self::remove),
@@ -445,11 +353,6 @@ impl MainWindow {
                 this.choose_collections(item);
             }),
             on_game("open-client", Self::open_client),
-            on_game("point-at", |this, item| {
-                if !this.controller.was_just_used() {
-                    this.point_at(item);
-                }
-            }),
             on_game("protondb", |this, item| {
                 if let Some(rating) = this.ratings.get(&item.game()) {
                     gtk::UriLauncher::new(&rating.url()).launch(
@@ -474,24 +377,11 @@ impl MainWindow {
                 }
             }),
             simple("search", |this| {
-                if let Some(shelf) = this.visible_shelf() {
-                    shelf.toggle_search();
-                }
+                this.set_searching(!this.top.is_searching());
             }),
-            simple("sidebar", |this| {
-                let shown = !this.split.shows_sidebar();
-                this.split.set_show_sidebar(shown);
-                // In a narrow window it is open just to choose something
-                if !this.split.is_collapsed() {
-                    this.settings.borrow_mut().show_sidebar = shown;
-                }
-            }),
-            simple("show-hidden", |this| {
-                if this.shows(&this.library_page) {
-                    this.navigation.push(&this.hidden_page);
-                    this.hidden_shelf.grid.grab_focus();
-                }
-            }),
+            simple("focus-games", |this| this.focus_games_if_lost()),
+            simple("show-hidden", Self::show_hidden),
+            simple("check-updates", |this| this.check_updates(false)),
             simple("preferences", |this| {
                 this.preferences();
             }),
@@ -501,7 +391,6 @@ impl MainWindow {
             ("win.search", &["<primary>f"][..]),
             ("win.add", &["<primary>n"]),
             ("win.import", &["<primary>i"]),
-            ("win.sidebar", &["F9"]),
             ("win.show-hidden", &["<primary>h"]),
             ("win.preferences", &["<primary>comma"]),
             ("window.close", &["<primary>w", "<primary>q"]),
@@ -510,22 +399,8 @@ impl MainWindow {
         }
     }
 
-    pub(super) fn shows(&self, page: &adw::NavigationPage) -> bool {
-        self.navigation.visible_page().as_ref() == Some(page)
-    }
-
-    pub(super) fn visible_shelf(&self) -> Option<&Rc<Shelf>> {
-        if self.shows(&self.library_page) {
-            Some(&self.shelf)
-        } else if self.shows(&self.hidden_page) {
-            Some(&self.hidden_shelf)
-        } else {
-            None
-        }
-    }
-
     pub fn find(&self, id: &str) -> Option<GameItem> {
-        self.games
+        self.all
             .iter::<GameItem>()
             .flatten()
             .find(|item| item.game().game_id == id)
@@ -539,14 +414,17 @@ impl MainWindow {
             return false;
         }
         item.set_game(game);
-        if let Some(position) = self.games.find(item) {
+        if let Some(position) = self.all.find(item) {
+            let (current, place) = (self.games.current(), self.games.position());
             // Replacing the item is what makes the models sort and filter it again
-            self.games.splice(position, 1, std::slice::from_ref(item));
+            self.all.splice(position, 1, std::slice::from_ref(item));
+            // It is still the one that was chosen, or the one that took its place is
+            if !current.is_some_and(|current| self.games.select_game(&current)) {
+                let last = self.games.shown.n_items().saturating_sub(1);
+                self.games.select(place.min(last));
+            }
         }
-        self.update_sidebar();
-        if self.details.item().as_ref() == Some(item) {
-            self.details.show(item, &self.covers);
-        }
+        self.update_tabs();
         true
     }
 
@@ -568,12 +446,9 @@ impl MainWindow {
     }
 
     /// Show the library with this search.
-    pub fn search_for(&self, text: &str) {
-        if !self.shows(&self.library_page) {
-            self.navigation.pop_to_page(&self.library_page);
-        }
-        self.shelf.search_bar.set_search_mode(true);
-        self.shelf.search.set_text(text);
+    pub fn search_for(self: &Rc<Self>, text: &str) {
+        self.set_searching(true);
+        self.top.search.set_text(text);
     }
 
     pub(super) fn launch(self: &Rc<Self>, item: &GameItem) {
@@ -595,14 +470,6 @@ impl MainWindow {
         }
     }
 
-    fn show_details(self: &Rc<Self>, item: &GameItem) {
-        self.details.show(item, &self.covers);
-        if !self.shows(&self.details.page) {
-            self.navigation.push(&self.details.page);
-        }
-        self.details.play.grab_focus();
-    }
-
     fn open_client(self: &Rc<Self>, item: &GameItem) {
         let game = item.game();
         let Some(command) = client_command(&game) else {
@@ -619,7 +486,6 @@ impl MainWindow {
         if self.set_hidden(item) {
             let game = item.game();
             let done = if game.hidden { "hidden" } else { "unhidden" };
-            self.leave_details();
             self.toast_undo(
                 &format!("{} {done}", game.name),
                 Undo::Hide(game.game_id.clone()),
@@ -633,7 +499,7 @@ impl MainWindow {
         self.update(item, game)
     }
 
-    fn remove(self: &Rc<Self>, item: &GameItem) {
+    pub(super) fn remove(self: &Rc<Self>, item: &GameItem) {
         let name = item.game().name.clone();
         let removed = self.take_out(&HashSet::from([item.id()]), false);
         if !removed.is_empty() {
@@ -643,7 +509,7 @@ impl MainWindow {
 
     fn remove_all(self: &Rc<Self>) {
         let ids = self
-            .games
+            .all
             .iter::<GameItem>()
             .flatten()
             .map(|item| item.id())
@@ -658,8 +524,9 @@ impl MainWindow {
     /// undone. `missing` ones come back when an import finds them again.
     pub(super) fn take_out(&self, ids: &HashSet<String>, missing: bool) -> Vec<Game> {
         let mut removed = Vec::new();
-        for position in (0..self.games.n_items()).rev() {
-            let Some(item) = self.games.item(position).and_downcast::<GameItem>() else {
+        let place = self.games.position();
+        for position in (0..self.all.n_items()).rev() {
+            let Some(item) = self.all.item(position).and_downcast::<GameItem>() else {
                 continue;
             };
             if !ids.contains(&item.game().game_id) {
@@ -671,17 +538,14 @@ impl MainWindow {
                 ..item.game().clone()
             };
             if self.save(&game) {
-                self.games.remove(position);
+                self.all.remove(position);
                 removed.push(game);
             }
         }
-        self.update_sidebar();
-        if self
-            .details
-            .item()
-            .is_some_and(|item| ids.contains(&item.game().game_id))
-        {
-            self.leave_details();
+        self.update_tabs();
+        if !removed.is_empty() {
+            let last = self.games.shown.n_items().saturating_sub(1);
+            self.games.select(place.min(last));
         }
         removed
     }
@@ -704,8 +568,8 @@ impl MainWindow {
                 })
             })
             .collect();
-        self.games.extend_from_slice(&items);
-        self.update_sidebar();
+        self.all.extend_from_slice(&items);
+        self.update_tabs();
         items.len()
     }
 
@@ -816,7 +680,7 @@ impl MainWindow {
         self.refresh_playtime();
         // Asking for every cover that is missing would repeat the same questions each time
         let jobs: Vec<_> = self
-            .games
+            .all
             .iter::<GameItem>()
             .flatten()
             .map(|item| CoverJob {
@@ -892,12 +756,9 @@ impl MainWindow {
                     if !this.apply(&item, edit) {
                         return false;
                     }
-                    this.games.append(&item);
-                    this.update_sidebar();
-                    if this.sidebar.selected() != Shown::All {
-                        this.sidebar.select(&Shown::Source("imported".into()));
-                    }
-                    this.show_details(&item);
+                    this.all.append(&item);
+                    this.update_tabs();
+                    this.show_game(&item);
                     true
                 }
             ),
@@ -1028,20 +889,35 @@ impl MainWindow {
                 move |row| {
                     this.settings.borrow_mut().cover_launches_game = row.is_active();
                     this.save_settings();
-                    for shelf in [&this.shelf, &this.hidden_shelf] {
-                        shelf.set_click_launches(row.is_active());
-                    }
+                    this.games.set_click_launches(row.is_active());
                 }
             ));
-        let row = &preferences.show_continue_playing;
-        row.set_active(settings.show_continue_playing);
+        let row = &preferences.layout;
+        row.set_selected(settings.layout as u32);
+        row.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |row| this.set_layout(Layout::ALL[row.selected() as usize % 3].0)
+        ));
+        let row = &preferences.check_updates;
+        row.set_active(settings.check_updates);
         row.connect_active_notify(glib::clone!(
             #[weak(rename_to = this)]
             self,
             move |row| {
-                this.settings.borrow_mut().show_continue_playing = row.is_active();
+                this.settings.borrow_mut().check_updates = row.is_active();
                 this.save_settings();
-                this.refresh_home();
+            }
+        ));
+        preferences.check_now.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak(rename_to = dialog)]
+            preferences.dialog,
+            move |_| {
+                // What it finds is said in the window
+                dialog.close();
+                this.check_updates(false);
             }
         ));
         const MODES: [HintMode; 3] = [HintMode::Auto, HintMode::Always, HintMode::Never];
@@ -1095,16 +971,14 @@ impl MainWindow {
     fn set_sort(&self, mode: SortMode) {
         self.sort.set(mode);
         self.sorter.changed(gtk::SorterChange::Different);
-        self.shelf.scroll_to_top();
-        self.hidden_shelf.scroll_to_top();
+        self.games.select(0);
         self.settings.borrow_mut().sort = mode.id().into();
         self.save_settings();
     }
 
-    fn update_sidebar(&self) {
-        let items: Vec<_> = self.games.iter::<GameItem>().flatten().collect();
-        let games = items.iter().map(|item| item.game());
-        self.sidebar.update(games.filter(|game| !game.hidden));
+    pub(super) fn update_tabs(&self) {
+        let items: Vec<_> = self.all.iter::<GameItem>().flatten().collect();
+        self.top.tabs.update(items.iter().map(|item| item.game()));
     }
 
     /// Ask the launchers again how long their games were played.
@@ -1123,7 +997,7 @@ impl MainWindow {
             };
             this.reading_playtime.set(false);
             this.playtime.replace(read.unwrap_or_default());
-            let items: Vec<_> = this.games.iter::<GameItem>().flatten().collect();
+            let items: Vec<_> = this.all.iter::<GameItem>().flatten().collect();
             let mut changed = false;
             for item in items {
                 let minutes = this.playtime.borrow().get(&item.id()).copied();
@@ -1135,19 +1009,13 @@ impl MainWindow {
         });
     }
 
-    fn leave_details(&self) {
-        if self.shows(&self.details.page) {
-            self.navigation.pop();
-        }
-    }
-
     pub(super) fn toast(&self, text: &str) {
         self.show_toast(toast(text));
     }
 
     /// The last thing that happened replaces what is shown, it does not wait
     /// in a queue. What it replaces can still be undone with Ctrl+Z.
-    fn show_toast(&self, toast: adw::Toast) {
+    pub(super) fn show_toast(&self, toast: adw::Toast) {
         if let Some(old) = self.last_toast.replace(Some(toast.clone())) {
             old.dismiss();
         }
@@ -1193,11 +1061,17 @@ pub(super) fn main_menu() -> gio::Menu {
     for (_, id, label) in SortMode::ALL {
         sort.append(Some(label), Some(&format!("win.sort::{id}")));
     }
+    let layouts = gio::Menu::new();
+    for (_, id, label) in Layout::ALL {
+        layouts.append(Some(label), Some(&format!("win.layout::{id}")));
+    }
     let library = gio::Menu::new();
+    library.append_submenu(Some("Layout"), &layouts);
     library.append_submenu(Some("Sort"), &sort);
     library.append(Some("Show Hidden"), Some("win.show-hidden"));
     let app = gio::Menu::new();
     app.append(Some("Preferences"), Some("win.preferences"));
+    app.append(Some("Check for Updates"), Some("win.check-updates"));
     app.append(Some("About Lambda"), Some("win.about"));
 
     let menu = gio::Menu::new();
@@ -1217,7 +1091,7 @@ fn about_dialog() -> adw::AboutDialog {
     let about = adw::AboutDialog::builder()
         .application_name("Lambda")
         .application_icon(APP_ID)
-        .version(env!("CARGO_PKG_VERSION"))
+        .version(VERSION)
         .developers(["Nergalzin https://github.com/nergalzin"])
         .copyright("© 2026 Nergalzin, © 2022-2024 kramo and the Cartridges contributors")
         .license_type(gtk::License::Gpl30)

@@ -56,7 +56,8 @@
             ".flatpak-builder",
             ".flatpak-build",
             ".flatpak-repo",
-            "Lambda.flatpak"
+            "Lambda.flatpak",
+            "dist"
           ]
         }
       ]

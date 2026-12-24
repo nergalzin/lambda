@@ -11,6 +11,6 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" 2>/dev/null || { sleep 2; rm -rf "$WORK"; }' EXIT
 mkdir -p docs/screenshots "$WORK/config" "$WORK/data" "$WORK/cache"
 cargo build --release --example screenshots
-python3 scripts/demo-library.py "$WORK/library"
+${PYTHON:-python3} scripts/demo-library.py "$WORK/library"
 XDG_CONFIG_HOME="$WORK/config" XDG_DATA_HOME="$WORK/data" XDG_CACHE_HOME="$WORK/cache" \
     scripts/virtual-display.sh target/release/examples/screenshots "$WORK/library" docs/screenshots

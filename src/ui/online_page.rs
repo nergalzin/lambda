@@ -57,7 +57,7 @@ impl OnlinePage {
 
         let key = adw::PasswordEntryRow::builder().title("API Key").build();
         let sgdb = switch(
-            "Download Covers",
+            "Download Covers and Backgrounds",
             "For the games you import. Sends their Steam ID or title to SteamGridDB",
         );
         let prefer = switch(
@@ -66,7 +66,7 @@ impl OnlinePage {
         );
         let animated = switch(
             "Prefer Animated Covers",
-            "They move under the pointer and in the page of the game",
+            "The one of the game that is chosen moves",
         );
         let update = gtk::Button::builder()
             .label("Update")
@@ -75,7 +75,7 @@ impl OnlinePage {
         let spinner = adw::Spinner::builder().visible(false).build();
         let update_row = adw::ActionRow::builder()
             .title("Update Covers")
-            .subtitle("Download covers for the games already in your library")
+            .subtitle("Download covers and backgrounds for the games already in your library")
             .build();
         update_row.add_suffix(&spinner);
         update_row.add_suffix(&update);

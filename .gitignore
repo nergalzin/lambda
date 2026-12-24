@@ -3,3 +3,4 @@
 /.flatpak-builder/
 /.flatpak-repo/
 /Lambda.flatpak
+/dist/

@@ -55,9 +55,7 @@ impl Pad {
 pub enum Context {
     Menu,
     Dialog,
-    Details,
-    Sidebar,
-    Library { on_game: bool, has_menu: bool },
+    Library { on_game: bool },
     Hidden { on_game: bool },
     Search { on_game: bool },
 }
@@ -65,20 +63,18 @@ pub enum Context {
 pub type Hint = (&'static [Pad], &'static str);
 
 pub fn hints(context: Context) -> Vec<Hint> {
-    const MENU: Hint = (&[Pad::West], "Menu");
+    const MENU: Hint = (&[Pad::West], "Game Menu");
     const SOURCES: Hint = (&[Pad::Previous, Pad::Next], "Sources");
-    const SIDEBAR: Hint = (&[Pad::Start], "Sidebar");
+    const MAIN_MENU: Hint = (&[Pad::Start], "Main Menu");
     let accept = |on_game| -> Hint { (&[Pad::South], if on_game { "Play" } else { "Select" }) };
     let back = |label| -> Hint { (&[Pad::East], label) };
     let search: Hint = (&[Pad::North], "Search");
     match context {
         Context::Menu | Context::Dialog => vec![accept(false), back("Close")],
-        Context::Details => vec![accept(false), back("Back")],
-        Context::Sidebar => vec![accept(false), SOURCES, SIDEBAR],
-        Context::Library { on_game, has_menu } => {
+        Context::Library { on_game } => {
             let mut hints = vec![accept(on_game)];
-            hints.extend(has_menu.then_some(MENU));
-            hints.extend([search, SOURCES, SIDEBAR]);
+            hints.extend(on_game.then_some(MENU));
+            hints.extend([search, SOURCES, MAIN_MENU]);
             hints
         }
         Context::Hidden { on_game: true } => vec![accept(true), MENU, search, back("Back")],

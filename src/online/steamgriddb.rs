@@ -56,6 +56,33 @@ pub fn cover(
     cover_of(services, request, &format!("game/{id}"), folder, scale)
 }
 
+/// Find a wide image for the background, and write it to `file`. Blocks.
+pub fn hero(services: &Services, request: &Request, file: &mut impl Write) -> Result<(), Failure> {
+    let of = |game: &str| -> Result<Vec<Grid>, Failure> {
+        let url = format!(
+            "{}/heroes/{game}?dimensions=1920x620,3840x1240&types=static&nsfw=false&humor=false",
+            services.sgdb
+        );
+        let heroes: List<Grid> = get_json(&url, Some(&request.key))?;
+        Ok(heroes.data)
+    };
+    let by_id = match &request.steam_id {
+        Some(id) => match of(&format!("steam/{id}")) {
+            Err(Failure::NotFound) => vec![],
+            result => result?,
+        },
+        None => vec![],
+    };
+    let heroes = if by_id.is_empty() {
+        of(&format!("game/{}", search(services, request)?))?
+    } else {
+        by_id
+    };
+    let hero = heroes.first().ok_or(Failure::NotFound)?;
+    let bytes = get(&hero.url, None, IMAGE_LIMIT)?;
+    file.write_all(&bytes).map_err(Failure::later)
+}
+
 fn search(services: &Services, request: &Request) -> Result<u64, Failure> {
     // It goes in the path, where a slash would mean something else
     let name = escape(request.name.replace('/', " ").trim());

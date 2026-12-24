@@ -201,11 +201,27 @@ def cover(name, colors, draw):
     return image.resize((400, 600), Image.LANCZOS)
 
 
+def wide(name, colors, draw):
+    """What is behind the game: the drawing of its cover on one side, without the name."""
+    top, bottom = (Image.new("RGB", (1920, 620), color) for color in colors.split())
+    image = Image.composite(bottom, top, Image.linear_gradient("L").resize((1920, 620)))
+    near, far = (Image.new("RGB", (W, H), color) for color in colors.split())
+    side = Image.composite(far, near, Image.linear_gradient("L").resize((W, H)))
+    draw(ImageDraw.Draw(side), random.Random(name))
+    side = side.filter(ImageFilter.GaussianBlur(1.3)).crop((0, 60, W, 860)).resize((1000, 1000), Image.LANCZOS).crop((0, 150, 1000, 770))
+    edge = Image.new("L", (1000, 620), 255)
+    ramp = Image.linear_gradient("L").rotate(90).resize((220, 620))
+    edge.paste(ramp, (0, 0))
+    edge.paste(ramp.transpose(Image.Transpose.FLIP_LEFT_RIGHT), (780, 0))
+    image.paste(side, (820, 0), edge)
+    return image
+
+
 def main():
     root = Path(sys.argv[1])
     now = int(time.time())
     steam = root / "home/.steam/steam"
-    for folder in (root / "games", root / "covers", root / "cache", steam / "steamapps", steam / "userdata/1/config"):
+    for folder in (root / "games", root / "covers", root / "art", root / "cache", steam / "steamapps", steam / "userdata/1/config"):
         folder.mkdir(parents=True, exist_ok=True)
     apps, names, sessions = {}, {}, []
     for position, (game_id, source, name, developer, colors, draw, tier, reports, hours, days) in enumerate(GAMES):
@@ -217,6 +233,7 @@ def main():
         }
         (root / f"games/{game_id}.json").write_text(json.dumps(game))
         cover(name, colors, draw).save(root / f"covers/{game_id}.tiff")
+        wide(name, colors, draw).save(root / f"art/{game_id}", "JPEG", quality=92)
         steam_id = game_id.removeprefix("steam_") if source == "steam" else str(9100000 + position)
         apps[steam_id] = {"date": now, "tier": tier, "reports": reports}
         names[name.lower()] = {"date": now, "steam_id": steam_id if tier else None}

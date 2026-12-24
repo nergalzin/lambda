@@ -107,8 +107,17 @@ pub(crate) fn quoted(line: &str) -> Option<(String, &str)> {
     None
 }
 
-/// Steam keeps the covers in the folder of the app or, lately, in others inside of it.
+pub(crate) const COVERS: [&str; 2] = ["library_600x900.jpg", "library_capsule.jpg"];
+
 fn cover(cache: &Path, id: &str) -> Option<Image> {
+    images(cache, id, &COVERS)
+        .into_iter()
+        .find_map(Image::cover)
+}
+
+/// Where these images of an app can be, the best first. Steam keeps them in the folder of the app
+/// or, lately, in others inside of it.
+pub(crate) fn images(cache: &Path, id: &str, names: &[&str]) -> Vec<PathBuf> {
     let folder = cache.join(id);
     let mut folders = vec![folder.clone()];
     let inner = fs::read_dir(folder)
@@ -119,10 +128,10 @@ fn cover(cache: &Path, id: &str) -> Option<Image> {
     let mut inner: Vec<PathBuf> = inner.filter(|path| path.is_dir()).collect();
     inner.sort();
     folders.append(&mut inner);
-    ["library_600x900.jpg", "library_capsule.jpg"]
-        .into_iter()
+    names
+        .iter()
         .flat_map(|name| folders.iter().map(move |folder| folder.join(name)))
-        .find_map(Image::cover)
+        .collect()
 }
 
 #[cfg(test)]

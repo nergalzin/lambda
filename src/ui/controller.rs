@@ -5,11 +5,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gdk, glib};
 
 use crate::gamepad::{Action, Event, Family, Input};
-use crate::settings::{HintMode, HintStyle};
+use crate::settings::{HintMode, HintStyle, Layout};
 use crate::ui::hints::{Context, hints};
+use crate::ui::tabs::Shown;
 use crate::ui::window::MainWindow;
 
 /// A direction that is held repeats after this long, and then this often.
@@ -17,8 +18,8 @@ const REPEAT_AFTER: Duration = Duration::from_millis(400);
 const REPEAT_EVERY: Duration = Duration::from_millis(110);
 /// The pointer has to move this much to count as using the mouse.
 const POINTER_MOVES: f64 = 12.0;
-/// The controller scrolls the library under a pointer that is still, which looks like the
-/// pointer moving over it.
+/// The controller moves the games under a pointer that is still, which looks like the pointer
+/// moving over them.
 const POINTER_GRACE: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
@@ -130,16 +131,22 @@ impl MainWindow {
             Action::Accept => self.accept(),
             Action::Back => self.back(),
             Action::GameMenu => {
-                if let Some(card) = self.focused_card().filter(|_| self.in_a_page()) {
-                    card.open_menu();
+                if self.in_a_page() && self.in_games() {
+                    // Its tile is there because it has the focus
+                    if let Some(tile) = self.games.current_tile() {
+                        tile.open_menu(None);
+                    }
                 }
             }
             // The rest is about the pages, not about what is open over them
             _ if !self.in_a_page() => {}
-            Action::Search => self.search_action(),
+            Action::Search => self.set_searching(!self.top.is_searching()),
             Action::PreviousSource => self.step_source(-1),
             Action::NextSource => self.step_source(1),
-            Action::Sidebar => self.sidebar_action(),
+            Action::MainMenu => {
+                self.top.menu.grab_focus();
+                self.top.menu.popup();
+            }
         }
     }
 
@@ -173,14 +180,16 @@ impl MainWindow {
         self.open_menu().is_none() && self.window.visible_dialog().is_none()
     }
 
-    fn in_sidebar(&self) -> bool {
-        self.shows(&self.library_page)
-            && self
-                .focus_widget()
-                .is_some_and(|focus| focus.is_ancestor(&self.sidebar.page))
+    fn is_in(&self, parent: &impl IsA<gtk::Widget>) -> bool {
+        self.focus_widget()
+            .is_some_and(|focus| focus.is_ancestor(parent))
     }
 
-    fn move_focus(&self, direction: gtk::DirectionType) {
+    pub(super) fn in_games(&self) -> bool {
+        self.is_in(&self.games.view)
+    }
+
+    fn move_focus(self: &Rc<Self>, direction: gtk::DirectionType) {
         if let Some(menu) = self.open_menu() {
             menu.child_focus(direction);
             return;
@@ -189,85 +198,133 @@ impl MainWindow {
             dialog.child_focus(direction);
             return;
         }
-        let Some(focus) = self.focus_widget().filter(WidgetExt::is_mapped) else {
-            self.focus_page();
-            return;
-        };
-        let shelf = self.visible_shelf();
-        let place = shelf.and_then(|shelf| shelf.place_of(&focus));
-        if let (Some(shelf), Some((_, 0)), gtk::DirectionType::Up) = (shelf, place, direction) {
-            shelf.focus_above();
-            return;
-        }
-        if !self.shows(&self.library_page) {
-            if let Some(page) = self.navigation.visible_page() {
-                page.child_focus(direction);
+        if self.in_games() {
+            if !self.leave_games(direction) {
+                self.step_game(direction);
             }
-            return;
+        } else if self.is_in(&self.hero.widget) {
+            self.move_in_hero(direction);
+        } else if self.is_in(&self.top.widget) {
+            self.move_in_top(direction);
+        } else if !self.games.grab_focus() {
+            self.empty.child_focus(gtk::DirectionType::TabForward);
         }
+    }
 
+    /// To the next game in this direction, if there is one.
+    fn step_game(&self, direction: gtk::DirectionType) {
+        let (position, columns) = (self.games.position(), self.games.columns());
+        let last = self.games.shown.n_items().saturating_sub(1);
         let is_rtl = self.window.direction() == gtk::TextDirection::Rtl;
-        let (to_sidebar, to_library) = if is_rtl {
-            (gtk::DirectionType::Right, gtk::DirectionType::Left)
-        } else {
-            (gtk::DirectionType::Left, gtk::DirectionType::Right)
-        };
-        if self.in_sidebar() {
-            if direction == to_library {
-                self.leave_sidebar();
-            } else if direction != to_sidebar {
-                self.sidebar.list.child_focus(direction);
+        let next = match direction {
+            gtk::DirectionType::Left if !is_rtl => position.saturating_sub(1),
+            gtk::DirectionType::Right if is_rtl => position.saturating_sub(1),
+            gtk::DirectionType::Left | gtk::DirectionType::Right => (position + 1).min(last),
+            gtk::DirectionType::Up => position.checked_sub(columns).unwrap_or(position),
+            // The last row may be shorter
+            gtk::DirectionType::Down if position / columns < last / columns => {
+                (position + columns).min(last)
             }
+            _ => position,
+        };
+        if next != position {
+            self.games.select(next);
+        }
+    }
+
+    /// Go from the edge of the games to what is around them. GTK stops there. Returns whether
+    /// there was something.
+    pub(super) fn leave_games(&self, direction: gtk::DirectionType) -> bool {
+        let (position, columns) = (self.games.position(), self.games.columns());
+        let is_split = self.stage.arrangement() == Layout::Split;
+        match direction {
+            gtk::DirectionType::Up if position < columns => {
+                if is_split {
+                    self.focus_top();
+                } else {
+                    self.hero.play.grab_focus();
+                }
+                true
+            }
+            gtk::DirectionType::Left if is_split && position.is_multiple_of(columns) => {
+                self.hero.play.grab_focus()
+            }
+            // It would only make a noise
+            gtk::DirectionType::Down if !self.games.is_grid() => true,
+            _ => false,
+        }
+    }
+
+    fn focus_top(&self) {
+        if self.top.is_searching() {
+            self.top.search.grab_focus();
+        } else {
+            self.top.tabs.grab_focus();
+        }
+    }
+
+    fn move_in_hero(&self, direction: gtk::DirectionType) {
+        let is_split = self.stage.arrangement() == Layout::Split;
+        let is_on_the_line = [&self.hero.rating, &self.hero.client]
+            .iter()
+            .any(|button| button.has_focus());
+        let moved = match direction {
+            gtk::DirectionType::Left | gtk::DirectionType::Right => {
+                self.hero.widget.child_focus(direction)
+            }
+            gtk::DirectionType::Up if !is_on_the_line => self.hero.widget.child_focus(direction),
+            gtk::DirectionType::Down if is_on_the_line => self.hero.play.grab_focus(),
+            _ => false,
+        };
+        if moved {
             return;
         }
-        // GTK would look for something further to that side, like a button of the header
-        let at_the_edge = direction == to_sidebar && place.is_some_and(|(column, _)| column == 0);
-        if (at_the_edge || !self.shelf.view.child_focus(direction)) && direction == to_sidebar {
-            self.focus_sidebar();
+        match direction {
+            gtk::DirectionType::Up => self.focus_top(),
+            gtk::DirectionType::Right if is_split => {
+                self.games.grab_focus();
+            }
+            gtk::DirectionType::Down if !is_split => {
+                self.games.grab_focus();
+            }
+            // From the edge to nowhere: the focus stays
+            _ => {}
         }
     }
 
-    fn focus_page(&self) {
-        match self.visible_shelf() {
-            Some(shelf) => shelf.grid.grab_focus(),
-            None => self.details.play.grab_focus(),
-        };
-    }
-
-    fn focus_sidebar(&self) {
-        if self.split.shows_sidebar()
-            && let Some(row) = self
-                .sidebar
-                .list
-                .selected_row()
-                .or(self.sidebar.list.row_at_index(0))
-        {
-            row.grab_focus();
+    fn move_in_top(&self, direction: gtk::DirectionType) {
+        match direction {
+            gtk::DirectionType::Down => {
+                let to_play = self.stage.arrangement() != Layout::Split && !self.top.is_searching();
+                if self.stage.is_empty() {
+                    self.empty.child_focus(gtk::DirectionType::TabForward);
+                } else if to_play {
+                    self.hero.play.grab_focus();
+                } else {
+                    self.games.grab_focus();
+                }
+            }
+            gtk::DirectionType::Up => {}
+            _ => {
+                self.top.widget.child_focus(direction);
+            }
         }
-    }
-
-    fn leave_sidebar(&self) {
-        if self.split.is_collapsed() {
-            self.split.set_show_sidebar(false);
-        }
-        self.focus_page();
     }
 
     fn accept(self: &Rc<Self>) {
         let Some(focus) = self.focus_widget() else {
             return;
         };
-        match self.focused_card().and_then(|card| card.item()) {
-            // Even when a click shows the details: those are in the menu
-            Some(item) if self.in_a_page() => self.launch(&item),
-            _ if self.in_sidebar() => self.leave_sidebar(),
+        match self.games.current() {
+            // Whatever the clicks do
+            Some(item) if self.in_a_page() && self.in_games() => self.launch(&item),
             _ => {
                 focus.activate();
             }
         }
     }
 
-    fn back(&self) {
+    fn back(self: &Rc<Self>) {
         if let Some(menu) = self.open_menu() {
             menu.popdown();
         } else if let Some(dialog) = self.window.visible_dialog() {
@@ -276,48 +333,22 @@ impl MainWindow {
             if !preferences.is_some_and(|preferences| preferences.pop_subpage()) {
                 dialog.close();
             }
-        } else if let Some(shelf) = self
-            .visible_shelf()
-            .filter(|shelf| shelf.search_bar.is_search_mode())
-        {
-            shelf.search_bar.set_search_mode(false);
-            shelf.grid.grab_focus();
-        } else if !self.shows(&self.library_page) {
-            self.navigation.pop();
-        } else if self.split.is_collapsed() && self.split.shows_sidebar() {
-            self.leave_sidebar();
-        }
-    }
-
-    fn search_action(&self) {
-        if let Some(shelf) = self.visible_shelf() {
-            shelf.toggle_search();
-            if !shelf.search_bar.is_search_mode() {
-                shelf.grid.grab_focus();
-            }
+        } else if self.top.is_searching() {
+            self.set_searching(false);
+        } else if self.top.tabs.selected() == Shown::Hidden {
+            self.show_hidden();
+        } else {
+            self.games.grab_focus();
         }
     }
 
     fn step_source(&self, step: i32) {
-        if self.shows(&self.library_page) {
-            let in_sidebar = self.in_sidebar();
-            self.sidebar.step(step);
-            if in_sidebar {
-                self.focus_sidebar();
-            }
-        }
-    }
-
-    fn sidebar_action(&self) {
-        if !self.shows(&self.library_page) {
-            return;
-        }
-        let was_inside = self.in_sidebar();
-        let _ = gtk::prelude::WidgetExt::activate_action(&self.window, "win.sidebar", None);
-        if self.split.shows_sidebar() {
-            self.focus_sidebar();
-        } else if was_inside {
-            self.focus_page();
+        let in_tabs = self.is_in(&self.top.tabs.widget);
+        self.top.tabs.step(step);
+        if in_tabs {
+            self.top.tabs.grab_focus();
+        } else {
+            self.games.grab_focus();
         }
     }
 
@@ -387,12 +418,7 @@ impl MainWindow {
         self.window.connect_focus_widget_notify(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |_| {
-                if let Some(item) = this.focused_game() {
-                    this.point_at(&item);
-                }
-                this.update_hints();
-            }
+            move |_| this.update_hints()
         ));
         self.window.connect_is_active_notify(glib::clone!(
             #[weak(rename_to = this)]
@@ -403,36 +429,56 @@ impl MainWindow {
                 this.repeat_held();
             }
         ));
-        self.navigation.connect_visible_page_notify(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |_| this.update_hints()
-        ));
-        // The page may have been opened from the menu of a card, which is gone: go to the card
-        self.navigation.connect_popped(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |_, page| {
-                if *page != this.details.page {
-                    return;
-                }
-                glib::idle_add_local_once(move || {
-                    let focus = this.focus_widget().filter(WidgetExt::is_mapped);
-                    if focus.is_none()
-                        && let (Some(shelf), Some(item)) =
-                            (this.visible_shelf(), this.details.item())
-                    {
-                        shelf.focus_game(&item);
-                    }
-                });
-            }
-        ));
         self.window.connect_visible_dialog_notify(glib::clone!(
             #[weak(rename_to = this)]
             self,
             move |_| this.update_hints()
         ));
+        self.connect_keys();
         self.update_hints();
+    }
+
+    /// What the arrows and Delete do over the games, besides what GTK gives them.
+    fn connect_keys(self: &Rc<Self>) {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, modifiers| {
+                // Not in the menu of a game, which is inside of its tile
+                let plain = (modifiers & gtk::accelerator_get_default_mod_mask()).is_empty();
+                if !plain || this.open_menu().is_some() {
+                    return glib::Propagation::Proceed;
+                }
+                let direction = match key {
+                    gdk::Key::Up => gtk::DirectionType::Up,
+                    gdk::Key::Down => gtk::DirectionType::Down,
+                    gdk::Key::Left => gtk::DirectionType::Left,
+                    gdk::Key::Right => gtk::DirectionType::Right,
+                    gdk::Key::Delete => {
+                        if let Some(item) = this.games.current() {
+                            this.remove(&item);
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::Menu => {
+                        if let Some(tile) = this.games.current_tile() {
+                            tile.open_menu(None);
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                    _ => return glib::Propagation::Proceed,
+                };
+                if !this.leave_games(direction) {
+                    this.step_game(direction);
+                }
+                glib::Propagation::Stop
+            }
+        ));
+        self.games.view.add_controller(keys);
     }
 
     pub fn leave_controller(&self) {
@@ -473,21 +519,13 @@ impl MainWindow {
         if self.window.visible_dialog().is_some() {
             return Context::Dialog;
         }
-        let Some(shelf) = self.visible_shelf() else {
-            return Context::Details;
-        };
-        let has_menu = self.focused_card().is_some();
-        if shelf.search_bar.is_search_mode() {
-            Context::Search { on_game: has_menu }
-        } else if self.shows(&self.hidden_page) {
-            Context::Hidden { on_game: has_menu }
-        } else if self.in_sidebar() {
-            Context::Sidebar
+        let on_game = self.in_games();
+        if self.top.is_searching() {
+            Context::Search { on_game }
+        } else if self.top.tabs.selected() == Shown::Hidden {
+            Context::Hidden { on_game }
         } else {
-            Context::Library {
-                on_game: self.focused_game().is_some(),
-                has_menu,
-            }
+            Context::Library { on_game }
         }
     }
 }

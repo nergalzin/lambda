@@ -14,8 +14,8 @@ use lambda::gamepad::{Event, Family};
 use lambda::import::Places;
 use lambda::library::Library;
 use lambda::online::Services;
-use lambda::settings::Settings;
-use lambda::ui::sidebar::Shown;
+use lambda::settings::{Layout, Settings};
+use lambda::ui::tabs::Shown;
 use lambda::ui::window::MainWindow;
 
 fn main() {
@@ -29,7 +29,7 @@ fn main() {
         .build();
     app.register(gtk::gio::Cancellable::NONE).unwrap();
     let mut settings = Settings::load(root.join("settings.json"));
-    (settings.width, settings.height) = (1170, 900);
+    (settings.width, settings.height) = (1440, 900);
     settings.online.protondb = true;
     // Nothing of the computer is read, and nothing is asked to the internet
     let home = root.join("home");
@@ -45,9 +45,12 @@ fn main() {
     let services = Services {
         steam: nowhere.clone(),
         protondb: nowhere.clone(),
-        sgdb: nowhere,
+        sgdb: nowhere.clone(),
+        releases: nowhere.clone(),
+        downloads: nowhere,
         cache: root.join("cache"),
     };
+    lambda::fonts::load(&root.join("cache"));
     let ui = MainWindow::new(&app, Library::new(root), settings, places, services);
     let style = adw::StyleManager::default();
     style.set_color_scheme(adw::ColorScheme::ForceDark);
@@ -76,13 +79,16 @@ fn main() {
     ui.on_pad(Event::Connected(0, Family::Xbox));
     press(0, Button::DPadRight);
     press(0, Button::DPadLeft);
-    shot("library");
+    shot("stage");
     ui.leave_controller();
 
-    act("win.details", Some("heroic_gog_regent"));
-    shot("game");
-    ui.navigation.pop();
-    pump(500);
+    ui.set_layout(Layout::Split);
+    act("win.select", Some("heroic_gog_regent"));
+    shot("split");
+    ui.set_layout(Layout::Scroll);
+    act("win.select", Some("steam_9000003"));
+    shot("scroll");
+    ui.set_layout(Layout::Stage);
 
     let dialog = ui.choose_collections(&ui.find("steam_9000003").unwrap());
     shot("collections");
@@ -105,16 +111,13 @@ fn main() {
         ui.window.visible_dialog().is_none()
     });
 
-    // A collection, in light mode and with the other symbols
-    style.set_color_scheme(adw::ColorScheme::ForceLight);
-    act("win.sidebar", None);
-    ui.sidebar
+    // A collection, with the other symbols
+    ui.top
+        .tabs
         .select(&Shown::Collection("Cozy Evenings".into()));
-    pump(800);
-    ui.shelf.grid.grab_focus();
     ui.on_pad(Event::Connected(1, Family::Playstation));
     press(1, Button::DPadRight);
-    shot("collection-light");
+    shot("collection");
 }
 
 fn picture(ui: &MainWindow, file: &Path) {

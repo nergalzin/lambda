@@ -9,7 +9,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::animation;
-use crate::artwork::{self, Backdrop, NewCover};
+use crate::artwork::{self, NewCover};
 use crate::import::Image;
 use crate::online::{Failure, Services, steamgriddb};
 
@@ -69,12 +69,6 @@ impl Covers {
         }
     }
 
-    pub async fn backdrop(&self, game_id: &str) -> Option<Backdrop> {
-        let (folder, id) = (self.folder.clone(), game_id.to_owned());
-        let blurred = move || artwork::backdrop(&find(&folder, &id)?);
-        gio::spawn_blocking(blurred).await.ok().flatten()
-    }
-
     /// Make a cover from an image, to be installed or dropped.
     pub async fn prepare(&self, image: Image, scale: i32) -> Result<NewCover, String> {
         let folder = self.folder.clone();
@@ -125,6 +119,12 @@ impl Covers {
             }
         }
         Ok(())
+    }
+
+    /// How many times the cover of a game changed.
+    pub fn changes(&self, game_id: &str) -> u32 {
+        let cache = self.cache.borrow();
+        cache.changes.get(game_id).copied().unwrap_or(0)
     }
 
     /// Number of covers in the cache and their size in bytes.

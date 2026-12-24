@@ -61,17 +61,17 @@ fn main() {
     });
     let memory = resident_mb();
 
-    let games = ui.shelf.shown.n_items();
+    let games = ui.games.shown.n_items();
     // The entry reports the new text from the main loop: wait for the result
     let search = Instant::now();
-    ui.shelf.search.set_text("99");
-    while ui.shelf.shown.n_items() == games && search.elapsed().as_secs() < 5 {
+    ui.top.search.set_text("99");
+    while ui.games.shown.n_items() == games && search.elapsed().as_secs() < 5 {
         context.iteration(false);
     }
-    assert_ne!(ui.shelf.shown.n_items(), games, "the search did nothing");
+    assert_ne!(ui.games.shown.n_items(), games, "the search did nothing");
     let search_ms = search.elapsed().as_secs_f64() * 1000.0;
     pump(100);
-    ui.shelf.search.set_text("");
+    ui.top.search.set_text("");
     pump(100);
     let sort = Instant::now();
     WidgetExt::activate_action(&ui.window, "win.sort", Some(&"a-z".to_variant())).unwrap();

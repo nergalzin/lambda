@@ -9,7 +9,7 @@ use gtk::glib;
 
 use crate::game::Game;
 use crate::ui::item::GameItem;
-use crate::ui::sidebar::Shown;
+use crate::ui::tabs::Shown;
 use crate::ui::window::{MainWindow, Undo};
 
 type Change = Box<dyn Fn(&str, bool)>;
@@ -153,7 +153,7 @@ impl MainWindow {
     /// Every collection, also the ones that only have hidden games.
     fn collections(&self) -> Vec<String> {
         let mut names: Vec<String> = self
-            .games
+            .all
             .iter::<GameItem>()
             .flatten()
             .flat_map(|item| item.game().collections.clone())
@@ -165,7 +165,7 @@ impl MainWindow {
 
     /// Rename or delete the collection that is shown.
     pub fn edit_collection(self: &Rc<Self>) -> Option<(adw::AlertDialog, gtk::Entry)> {
-        let Shown::Collection(name) = self.sidebar.selected() else {
+        let Shown::Collection(name) = self.top.tabs.selected() else {
             return None;
         };
         let entry = gtk::Entry::builder()
@@ -222,7 +222,7 @@ impl MainWindow {
             .iter()
             .find(|name| *name != old && new.is_some_and(|new| same(name, new)));
         let new = known.map(String::as_str).or(new);
-        let items: Vec<_> = self.games.iter::<GameItem>().flatten().collect();
+        let items: Vec<_> = self.all.iter::<GameItem>().flatten().collect();
         let mut before = Vec::new();
         for item in items {
             let game = item.game().clone();
@@ -243,7 +243,7 @@ impl MainWindow {
         }
         let text = match new {
             Some(new) => {
-                self.sidebar.select(&Shown::Collection(new.into()));
+                self.top.tabs.select(&Shown::Collection(new.into()));
                 format!("{old} renamed to {new}")
             }
             None => format!("{old} deleted"),

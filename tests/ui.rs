@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Mutex;
 
 use adw::prelude::*;
 use common::server::Server;
@@ -18,11 +19,12 @@ use lambda::gamepad::{Event, Family};
 use lambda::import::{Places, Source};
 use lambda::library::Library;
 use lambda::online::Services;
-use lambda::settings::{HintStyle, Settings};
-use lambda::ui::card::Card;
+use lambda::settings::{HintStyle, Layout, Settings};
 use lambda::ui::item::GameItem;
-use lambda::ui::sidebar::Shown;
+use lambda::ui::tabs::Shown;
+use lambda::ui::tile::Tile;
 use lambda::ui::window::MainWindow;
+use lambda::update::Install;
 use serde_json::{Value, json};
 
 fn main() {
@@ -33,6 +35,7 @@ fn main() {
     let dir = tempfile::tempdir().unwrap();
     write_library(dir.path());
 
+    lambda::fonts::load(&dir.path().join("cache"));
     let app = adw::Application::builder()
         .application_id("io.github.nergalzin.Lambda.Test")
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
@@ -43,19 +46,19 @@ fn main() {
     let ui = open(&app, dir.path(), services.clone());
 
     library(&ui, dir.path());
-    sidebar(&ui);
-    details(&ui, dir.path());
+    tabs(&ui);
+    hero(&ui, dir.path());
     hide_and_remove(&ui, dir.path());
     edit(&ui, dir.path());
     add(&ui, dir.path());
     import(&ui, dir.path());
-    layout(&ui);
+    layouts(&ui);
     assert!(
         server.asked().is_empty(),
         "nothing is sent until the user wants it"
     );
+    updates(&ui, dir.path(), &server);
     online(&ui, dir.path(), &server);
-    home(&ui, dir.path());
     controller(&ui, dir.path());
     collections(&ui, dir.path());
     preferences(&app, ui, dir.path(), services);
@@ -67,20 +70,24 @@ fn open(app: &adw::Application, root: &Path, services: Services) -> Rc<MainWindo
         app,
         Library::new(root.into()),
         Settings::load(root.join("settings.json")),
-        Places {
-            home: root.join("home"),
-            data: root.join("home/data"),
-            config: root.join("home/config"),
-            system_data: vec![],
-            system_flatpak: root.join("home/flatpak"),
-            programs: vec![],
-        },
+        places(root),
         services,
     );
     ui.present();
-    wait("cards", || !cards(ui.shelf.grid.upcast_ref()).is_empty());
+    wait("tiles", || !ui.games.tiles().is_empty());
     pump(300);
     ui
+}
+
+fn places(root: &Path) -> Places {
+    Places {
+        home: root.join("home"),
+        data: root.join("home/data"),
+        config: root.join("home/config"),
+        system_data: vec![],
+        system_flatpak: root.join("home/flatpak"),
+        programs: vec![],
+    }
 }
 
 fn library(ui: &Rc<MainWindow>, root: &Path) {
@@ -89,29 +96,39 @@ fn library(ui: &Rc<MainWindow>, root: &Path) {
         names(ui),
         ["Played", "Alpha", "The Beta", "Corrupt", "No Cover"]
     );
+    assert_eq!(ui.stage.layout(), Layout::Stage);
+    assert_eq!(ui.hero.title.label(), "Played");
     // A corrupt and a missing cover are both looked up and harmless
     wait("covers", || ui.covers.stats().0 == 5);
+    wait("the image", || ui.stage.art().is_some());
+    pump(400);
     shot(ui, "library");
 
-    let shelf = &ui.shelf;
     action(ui, "search", None);
-    shelf.search.set_text("STUDIO");
+    ui.top.search.set_text("STUDIO");
     wait("search by developer", || names(ui) == ["Alpha"]);
-    wait("the search bar", || {
-        shelf.search.is_mapped() && shelf.search.height() > 20
+    wait("the game that was found", || {
+        ui.hero.title.label() == "Alpha"
     });
+    wait("the search", || {
+        ui.top.search.is_mapped() && ui.top.search.height() > 20
+    });
+    pump(300);
+    shot(ui, "search");
     // Enter in the search goes to the first result
-    shelf.search.emit_activate();
-    wait("focus on a result", || {
-        focus(ui).is_some_and(|w| w.is_ancestor(&shelf.grid))
-    });
-    shelf.search.set_text("nothing like this");
+    ui.top.search.emit_activate();
+    wait("focus on a result", || in_games(ui));
+    ui.top.search.set_text("nothing like this");
     wait("no results", || {
-        shelf.stack.visible_child_name().as_deref() == Some("no-results")
+        ui.stage.is_empty() && ui.empty.title() == "No Games Found"
     });
-    shelf.search.set_text("");
-    wait("search cleared", || shelf.shown.n_items() == 5);
+    pump(200);
+    shot(ui, "no-results");
     action(ui, "search", None);
+    wait("search cleared", || {
+        names(ui).len() == 5 && !ui.stage.is_empty()
+    });
+    assert!(!ui.top.is_searching() && in_games(ui));
 
     action(ui, "sort", Some("z-a"));
     assert_eq!(
@@ -122,20 +139,18 @@ fn library(ui: &Rc<MainWindow>, root: &Path) {
     action(ui, "sort", Some("last_played"));
 }
 
-fn sidebar(ui: &Rc<MainWindow>) {
-    action(ui, "sidebar", None);
-    assert!(ui.split.shows_sidebar());
-    pump(400);
+fn tabs(ui: &Rc<MainWindow>) {
+    let tabs = &ui.top.tabs;
     // All, added by hand, then the sources from the biggest
     assert_eq!(rows(ui), ["All Games 5", "Added 2", "Heroic 2", "Steam 1"]);
-    shot(ui, "sidebar");
-    ui.sidebar.select(&source("heroic"));
+    tabs.select(&source("heroic"));
     assert_eq!(names(ui), ["The Beta", "Corrupt"]);
+    assert_eq!(ui.hero.title.label(), "The Beta");
 
-    // Hiding the games of a source one by one: its row goes away, and with it the filter
+    // Hiding the games of a source one by one: its tab goes away, and with it the filter
     action(ui, "hide", Some("beta"));
     assert_eq!(names(ui), ["Corrupt"]);
-    assert_eq!(ui.sidebar.selected(), source("heroic"));
+    assert_eq!(tabs.selected(), source("heroic"));
     action(ui, "hide", Some("corrupt"));
     assert_eq!(rows(ui), ["All Games 3", "Added 2", "Steam 1"]);
     assert_eq!(names(ui).len(), 3);
@@ -144,67 +159,96 @@ fn sidebar(ui: &Rc<MainWindow>) {
     assert_eq!(rows(ui), ["All Games 5", "Added 2", "Heroic 2", "Steam 1"]);
 }
 
-fn details(ui: &Rc<MainWindow>, root: &Path) {
-    // A click or Enter on a card opens the page
-    click(ui, "Played");
-    wait("the page", || {
-        ui.details.title.is_mapped() && ui.details.title.width() > 0
-    });
-    assert_eq!(ui.details.title.label(), "Played");
+fn hero(ui: &Rc<MainWindow>, root: &Path) {
+    let hero = &ui.hero;
+    choose(ui, "played");
+    assert_eq!(hero.title.label(), "Played");
+    let facts = hero.facts.label().replace('\u{a0}', " ");
     assert!(
-        ui.details.dates.label().contains("Last played: 1970"),
-        "{}",
-        ui.details.dates.label()
+        facts.contains("Another Team") && facts.contains("Last played <b>1970</b>"),
+        "{facts}"
     );
-    assert!(ui.details.client.is_visible());
-    wait("focus on Play", || {
-        focus(ui).as_ref() == Some(ui.details.play.upcast_ref())
+    assert!(hero.client.is_visible());
+
+    // Its image follows, and the color of the page with it
+    let green = ui.stage.art().unwrap().tint;
+    choose(ui, "alpha");
+    wait("the image of the game", || {
+        ui.stage.art().is_some_and(|art| art.tint != green)
     });
-    wait("the backdrop", || ui.details.backdrop.paintable().is_some());
+    let red = ui.stage.art().unwrap().tint;
+    assert!(red.red() > red.green() && green.green() > green.red());
+    assert!(!hero.client.is_visible());
+    // A corrupt cover is no cover
+    choose(ui, "corrupt");
+    wait("no image", || ui.stage.art().is_none());
     pump(400);
-    let style = adw::StyleManager::default();
-    for (scheme, name) in [
-        (adw::ColorScheme::ForceLight, "details"),
-        (adw::ColorScheme::ForceDark, "details-dark"),
-    ] {
-        style.set_color_scheme(scheme);
-        pump(400);
-        shot(ui, name);
-    }
-    ui.navigation.pop();
+    shot(ui, "no-cover");
 
-    // A corrupt cover does not keep the page from opening
-    action(ui, "details", Some("corrupt"));
-    pump(300);
-    assert_eq!(ui.details.title.label(), "Corrupt");
-    assert!(ui.details.backdrop.paintable().is_none());
+    // Going over many games only gets the image of the last one
+    choose(ui, "played");
+    choose(ui, "corrupt");
+    choose(ui, "alpha");
+    wait("the last image", || {
+        ui.stage.art().is_some_and(|art| art.tint == red)
+    });
 
-    // Play runs the game, saves the date and sorts again
-    action(ui, "details", Some("alpha"));
-    assert!(!ui.details.client.is_visible());
-    ui.details.play.emit_clicked();
+    // The image Steam has is better than the cover
+    let hero_of_steam =
+        root.join("home/.steam/steam/appcache/librarycache/10/abc/library_hero.jpg");
+    fs::create_dir_all(hero_of_steam.parent().unwrap()).unwrap();
+    picture([20, 60, 200], 960, 310)
+        .save_to_png(&hero_of_steam)
+        .unwrap();
+    let game = lambda::game::Game::new("steam_10".into(), "steam", "X", String::new(), 0);
+    let places = places(root);
+    let find = |shape| lambda::art::find(root, &places, &Default::default(), &game, shape);
+    assert_eq!(
+        find(lambda::art::Shape::Wide),
+        None,
+        "not a library of Steam"
+    );
+    let apps = root.join("home/.steam/steam/steamapps");
+    fs::create_dir_all(&apps).unwrap();
+    fs::write(apps.join("libraryfolders.vdf"), "").unwrap();
+    assert_eq!(find(lambda::art::Shape::Wide), Some(hero_of_steam));
+    fs::remove_dir_all(root.join("home/.steam")).unwrap();
+
+    // Play runs the game, saves the date and sorts again, and the game is still the one chosen
+    choose(ui, "alpha");
+    hero.play.emit_clicked();
     wait("the game to run", || root.join("ran").exists());
-    assert!(ui.details.dates.label().ends_with("Last played: Today"));
+    assert!(hero.facts.label().contains("Today"));
     assert!(file(root, "alpha")["last_played"].as_i64() > Some(0));
     assert_eq!(names(ui)[0], "Alpha");
-    ui.navigation.pop();
+    assert_eq!(current(ui), "Alpha");
+
+    // Enter and two clicks do the same
+    fs::remove_file(root.join("ran")).unwrap();
+    activate(ui, "Alpha");
+    wait("the game to run", || root.join("ran").exists());
 }
 
 fn hide_and_remove(ui: &Rc<MainWindow>, root: &Path) {
-    action(ui, "details", Some("none"));
-    assert_eq!(ui.details.title.label(), "No Cover");
-    ui.details.hide.emit_clicked();
-    // The page of a game that left the library closes
-    wait("the library", || ui.shelf.grid.is_mapped());
+    choose(ui, "none");
+    let menu = lambda::ui::tile::game_menu(&ui.find("none").unwrap().game());
+    assert_eq!(menu.n_items(), 2);
+    action(ui, "hide", Some("none"));
     assert!(!names(ui).contains(&"No Cover".into()));
     assert_eq!(file(root, "none")["hidden"], true);
+    // The game that took its place is shown
+    wait("the next game", || ui.hero.title.label() == current(ui));
 
     action(ui, "show-hidden", None);
-    wait("the hidden games", || ui.hidden_shelf.grid.is_mapped());
+    assert_eq!(names(ui).len(), 2);
+    assert_eq!(rows(ui).last().unwrap(), "Hidden Games 2");
     pump(400);
-    assert_eq!(ui.hidden_shelf.shown.n_items(), 2);
     shot(ui, "hidden");
-    ui.navigation.pop();
+    action(ui, "show-hidden", None);
+    wait("the tab of the hidden games to go", || {
+        !rows(ui).iter().any(|row| row.starts_with("Hidden"))
+    });
+    assert_eq!(ui.top.tabs.selected(), Shown::All);
     action(ui, "undo", None);
     assert_eq!(file(root, "none")["hidden"], false);
     assert_eq!(names(ui).len(), 5);
@@ -264,9 +308,10 @@ fn edit(ui: &Rc<MainWindow>, root: &Path) {
     );
     assert_eq!(saved["emulator"], "kept", "keys this version does not know");
     assert!(names(ui).contains(&"Gamma".into()));
-    // The card shows it without being scrolled away and back
-    wait("the card", || {
-        labels(ui.shelf.grid.upcast_ref()).contains(&"Gamma".into())
+    // The tile shows it without being scrolled away and back
+    wait("the tile", || {
+        let tile = tile(ui, "beta");
+        tile.is_some_and(|tile| tile.tooltip_text().as_deref() == Some("Gamma"))
     });
 
     let editor = ui.editor(&ui.find("beta").unwrap());
@@ -283,7 +328,7 @@ fn edit(ui: &Rc<MainWindow>, root: &Path) {
 }
 
 fn add(ui: &Rc<MainWindow>, root: &Path) {
-    ui.sidebar.select(&source("steam"));
+    ui.top.tabs.select(&source("steam"));
     let editor = ui.add();
     wait("the editor", || editor.dialog.is_mapped());
     assert!(!editor.apply.is_sensitive());
@@ -311,17 +356,14 @@ fn add(ui: &Rc<MainWindow>, root: &Path) {
     editor.set_cover(wide);
     wait("the cover", || editor.remove_cover.is_visible());
     editor.apply.emit_clicked();
-    wait("its page", || ui.details.title.is_mapped());
-    assert_eq!(ui.details.title.label(), "New Game");
+    wait("the game", || ui.hero.title.label() == "New Game");
     assert_eq!(file(root, "imported_1")["source"], "imported");
     assert!(root.join("covers/imported_1.tiff").exists());
     // The library was showing Steam: it changes to where the game is
-    assert_eq!(ui.sidebar.selected(), source("imported"));
-    assert!(names(ui).contains(&"New Game".into()));
+    assert_eq!(ui.top.tabs.selected(), Shown::All);
+    assert_eq!(current(ui), "New Game");
     pump(500);
     shot(ui, "added");
-    ui.navigation.pop();
-    ui.sidebar.select(&Shown::All);
 
     let temporary = fs::read_dir(root.join("covers")).unwrap().flatten();
     let temporary: Vec<_> = temporary
@@ -460,56 +502,314 @@ fn import(ui: &Rc<MainWindow>, root: &Path) {
     });
 }
 
-/// How many columns have a card, after checking that they are together and centered.
+/// How many covers are side by side, after checking that they are together and centered.
 fn columns_shown(ui: &Rc<MainWindow>) -> usize {
-    let grid = &ui.shelf.grid;
-    let room = grid.parent().unwrap();
-    let left: BTreeSet<_> = cards(grid.upcast_ref())
+    let bounds: Vec<_> = ui
+        .games
+        .tiles()
         .iter()
-        .filter(|card| card.is_mapped())
-        .filter_map(|card| card.compute_bounds(&room))
-        .map(|bounds| bounds.x() as i32)
+        .filter(|tile| tile.is_mapped())
+        .filter_map(|tile| tile.place_in(&ui.games.view))
+        .collect();
+    let left: BTreeSet<_> = bounds
+        .iter()
+        .map(|bounds| bounds.x().round() as i32)
         .collect();
     let left: Vec<_> = left.into_iter().collect();
-    let is_full = left.len() == grid.max_columns() as usize;
-    let together = left.windows(2).all(|pair| pair[1] - pair[0] == 212);
-    let margins = left.first().zip(left.last());
-    let centered =
-        margins.is_some_and(|(first, last)| (first - (room.width() - last - 200)).abs() <= 1);
-    if is_full && together && centered {
+    let Some(width) = bounds.first().map(|bounds| bounds.width().round() as i32) else {
+        return 0;
+    };
+    let columns = ui.games.grid.max_columns() as usize;
+    // A library smaller than a row does not reach the other side
+    let is_full = left.len() == columns.min(names(ui).len());
+    let together = left
+        .windows(2)
+        .all(|pair| (pair[1] - pair[0] - width - 14).abs() <= 1);
+    let (first, last) = (left[0], left[left.len() - 1]);
+    // Dividing the width leaves up to a pixel for each column
+    let centered = left.len() < columns
+        || (first - (ui.games.view.width() - last - width)).abs() <= columns as i32;
+    let has_shape = bounds
+        .iter()
+        .all(|bounds| (bounds.height() - bounds.width() * 1.5).abs() <= 2.0);
+    if is_full && together && centered && has_shape {
         left.len()
     } else {
         0
     }
 }
 
-fn layout(ui: &Rc<MainWindow>) {
-    action(ui, "sidebar", None);
-    pump(400);
-    for (width, columns) in [(500, 2), (700, 3), (900, 4), (1170, 5)] {
-        ui.window.set_default_size(width, 795);
-        wait("columns to fit", || columns_shown(ui) == columns);
+/// The parts of the page are inside of it, and not one over another.
+fn check_places(ui: &Rc<MainWindow>) {
+    let place = |widget: &gtk::Widget| widget.compute_bounds(&ui.stage).unwrap();
+    let (top, hero) = (
+        place(ui.top.widget.upcast_ref()),
+        place(ui.hero.widget.upcast_ref()),
+    );
+    let games = place(ui.games.view.upcast_ref());
+    let what = format!(
+        "{:?} {}x{}: {top:?} {hero:?} {games:?}",
+        ui.stage.layout(),
+        ui.stage.width(),
+        ui.stage.height()
+    );
+    let page = graphene::Rect::new(0.0, 0.0, ui.stage.width() as f32, ui.stage.height() as f32);
+    let mut seen = games;
+    if ui.stage.layout() != Layout::Stage {
+        // The grid goes on below the window until it is scrolled
+        seen = seen.intersection(&page).unwrap();
     }
-    // While it slides, the width and the padding change in the same frame
-    for _ in 0..6 {
-        action(ui, "sidebar", None);
-        pump(500);
-        let columns = if ui.split.shows_sidebar() { 4 } else { 5 };
-        assert_eq!(columns_shown(ui), columns);
+    for part in [&top, &hero, &seen] {
+        assert!(page.contains_rect(&part.inset_r(1.0, 1.0)), "{what}");
     }
-    ui.window.set_default_size(420, 795);
-    wait("a narrow window", || ui.split.is_collapsed());
-    action(ui, "details", Some("played"));
-    pump(600);
-    assert!(ui.details.title.width() <= 420 && ui.window.width() <= 420);
-    shot(ui, "narrow");
-    ui.navigation.pop();
+    for (a, b) in [(&top, &hero), (&hero, &games), (&top, &games)] {
+        let over = a.inset_r(1.0, 1.0).intersection(&b.inset_r(1.0, 1.0));
+        assert!(over.is_none_or(|over| over.area() < 1.0), "{what}");
+    }
+}
+
+fn layouts(ui: &Rc<MainWindow>) {
+    // The last one, at the edge
+    choose(ui, "none");
+    let sizes = [
+        (1380, 880),
+        (1170, 795),
+        (900, 600),
+        (640, 800),
+        (380, 700),
+        (1000, 400),
+    ];
+    for (layout, id, name) in Layout::ALL {
+        action(ui, "layout", Some(id));
+        assert_eq!(ui.stage.layout(), layout);
+        for (width, height) in sizes {
+            ui.window.set_default_size(width, height);
+            wait("the size", || {
+                (ui.window.width(), ui.window.height()) == (width, height)
+            });
+            pump(350);
+            check_places(ui);
+            let place = tile(ui, "none").unwrap().place_in(&ui.stage).unwrap();
+            let right = place.x() + place.width();
+            if layout == Layout::Stage {
+                assert!(
+                    place.x() >= 20.0 && right <= width as f32 - 20.0,
+                    "{width}: {place:?}"
+                );
+            } else {
+                assert!(right <= width as f32);
+                assert!(
+                    ui.hero.title.width() > 60,
+                    "{id} {width}: {}",
+                    ui.hero.title.width()
+                );
+            }
+            if layout != Layout::Stage {
+                assert!(columns_shown(ui) >= 2, "{name} {width}");
+            }
+            shot(ui, &format!("{id}-{width}"));
+        }
+    }
     ui.window.set_default_size(1170, 795);
-    wait("a wide window", || !ui.split.is_collapsed());
-    assert!(!ui.split.shows_sidebar(), "it was closed before");
+    pump(400);
+    let columns = columns_shown(ui);
+    assert!(columns >= 6);
+
+    // The game on top gets small when the grid is scrolled, and big again at the start
+    ui.window.set_default_size(900, 500);
+    ui.games.select(0);
+    let from_top = || ui.games.view.compute_bounds(&ui.stage).unwrap().y();
+    pump(700);
+    assert!(!ui.stage.is_folded());
+    let before = from_top();
+    let scroll = ui.games.scroll();
+    for _ in 0..3 {
+        scroll.set_value(60.0);
+        wait("room for the grid", || {
+            ui.stage.is_folded() && from_top() < before - 60.0
+        });
+        pump(500);
+        assert!(
+            ui.stage.is_folded() && (scroll.value() - 60.0).abs() < 3.0,
+            "{} {} {} {}",
+            ui.stage.is_folded(),
+            scroll.value(),
+            scroll.upper(),
+            ui.games.view.height()
+        );
+        check_places(ui);
+        scroll.set_value(0.0);
+        wait("the game again", || {
+            !ui.stage.is_folded() && from_top() == before
+        });
+    }
+    // A game in the part that is not seen is brought to the window
+    let last = names(ui).len() as u32 - 1;
+    ui.games.select(last);
+    wait("the last game", || {
+        let tile = ui.games.current_tile();
+        tile.and_then(|tile| tile.place_in(&ui.stage))
+            .is_some_and(|place| place.y() + place.height() <= ui.stage.height() as f32)
+    });
+    pump(400);
+    shot(ui, "scroll-folded");
+
+    // The game that is chosen stays the same from one layout to another
+    ui.window.set_default_size(1170, 795);
+    choose(ui, "none");
+    action(ui, "layout", Some("split"));
+    assert_eq!(current(ui), "No Cover");
+    action(ui, "layout", Some("stage"));
+    assert_eq!(current(ui), "No Cover");
+    wait("its tile", || {
+        tile(ui, "none").is_some_and(|tile| tile.is_mapped())
+    });
+    pump(400);
+    let width = |id: &str| tile(ui, id).unwrap().width();
+    assert_eq!((width("none"), width("corrupt")), (140, 112));
+}
+
+fn updates(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
+    let says = |title: &str| {
+        wait(title, || {
+            labels(ui.window.upcast_ref())
+                .iter()
+                .any(|text| text == title)
+        });
+    };
+    let alert = |title: &str| -> adw::AlertDialog {
+        let find = || {
+            let dialog = ui
+                .window
+                .visible_dialog()
+                .and_downcast::<adw::AlertDialog>();
+            dialog.filter(|dialog| dialog.heading().as_deref() == Some(title))
+        };
+        wait(title, || find().is_some());
+        pump(350);
+        find().unwrap()
+    };
+    let closed = || {
+        wait("the dialog to close", || {
+            ui.window.visible_dialog().is_none()
+        });
+    };
+    let answer = |dialog: &adw::AlertDialog, response: &str| {
+        dialog.emit_by_name::<()>("response", &[&response]);
+        dialog.force_close();
+    };
+
+    set_release(None);
+    action(ui, "check-updates", None);
+    says("No version was published yet");
+    assert_eq!(server.asked().len(), 1);
+    set_release(Some((lambda::update::VERSION, true)));
+    action(ui, "check-updates", None);
+    says(&format!(
+        "Lambda {} is the newest version",
+        lambda::update::VERSION
+    ));
+
+    // A copy that can't update itself has the page instead
+    set_release(Some(("99.1.0", true)));
+    ui.install.replace(Install::Other);
+    action(ui, "check-updates", None);
+    let dialog = alert("Lambda 99.1.0 Is Available");
+    assert_eq!(dialog.response_label("go"), "Open the Page");
+    answer(&dialog, "later");
+    closed();
+
+    let app = root.join("Lambda.AppImage");
+    fs::write(&app, "old").unwrap();
+    ui.install.replace(Install::AppImage(app.clone()));
+    let only_app = || {
+        let mut files = fs::read_dir(root).unwrap().flatten();
+        !files.any(|file| file.file_name().to_string_lossy().starts_with(".lambda-"))
+    };
+
+    // A file that is not the published one is not installed
+    set_release(Some(("99.1.0", false)));
+    action(ui, "check-updates", None);
+    let dialog = alert("Lambda 99.1.0 Is Available");
+    assert_eq!(dialog.response_label("go"), "Update");
+    assert!(dialog.body().contains("Many new things"));
+    shot(ui, "update");
+    answer(&dialog, "go");
+    let dialog = alert("Lambda Was Not Updated");
+    shot(ui, "update-failed");
+    assert_eq!(fs::read(&app).unwrap(), b"old");
+    assert!(only_app());
+    dialog.force_close();
+    closed();
+
+    set_release(Some(("99.1.0", true)));
+    action(ui, "check-updates", None);
+    answer(&alert("Lambda 99.1.0 Is Available"), "go");
+    let dialog = alert("Lambda Was Updated");
+    shot(ui, "updated");
+    assert_eq!(fs::read(&app).unwrap(), NEW_APP);
+    let mode = std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&app).unwrap().permissions());
+    assert_eq!(mode & 0o500, 0o500, "it can be run");
+    assert!(only_app());
+    answer(&dialog, "later");
+    closed();
+
+    // Built from the code: the script of the code does it
+    let (code, prefix) = (root.join("code"), root.join("prefix"));
+    fs::create_dir_all(code.join("scripts")).unwrap();
+    let script = code.join("scripts/update.sh");
+    fs::write(&script, "echo \"$@\" > told\n").unwrap();
+    ui.install.replace(Install::Source {
+        prefix: prefix.clone(),
+        code: code.clone(),
+    });
+    action(ui, "check-updates", None);
+    answer(&alert("Lambda 99.1.0 Is Available"), "go");
+    answer(&alert("Lambda Was Updated"), "later");
+    closed();
+    let told = fs::read_to_string(code.join("told")).unwrap();
+    assert_eq!(told.trim(), format!("--prefix {}", prefix.display()));
+    fs::write(&script, "echo 'no network' >&2; exit 1\n").unwrap();
+    action(ui, "check-updates", None);
+    answer(&alert("Lambda 99.1.0 Is Available"), "go");
+    let dialog = alert("Lambda Was Not Updated");
+    assert!(dialog.body().starts_with("no network"));
+    dialog.force_close();
+    closed();
+    server.asked();
+}
+
+const NEW_APP: &[u8] = b"the new version";
+/// The version that is published, and whether its file is right.
+static RELEASE: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+fn set_release(release: Option<(&str, bool)>) {
+    *RELEASE.lock().unwrap() = release.map(|(version, right)| (version.to_owned(), right));
+}
+
+fn release(address: &str) -> (u16, Vec<u8>) {
+    let Some((version, right)) = RELEASE.lock().unwrap().clone() else {
+        return (404, vec![]);
+    };
+    let content: &[u8] = if right { NEW_APP } else { b"another thing" };
+    let sum = gtk::glib::compute_checksum_for_data(gtk::glib::ChecksumType::Sha256, content);
+    let name = format!("Lambda-{version}-{}.AppImage", std::env::consts::ARCH);
+    let answer = json!({
+        "tag_name": format!("v{version}"),
+        "html_url": "https://example.com",
+        "body": "Many new things",
+        "assets": [{
+            "name": name,
+            "browser_download_url": format!("{address}/files/{name}"),
+            "size": NEW_APP.len(),
+            "digest": format!("sha256:{}", sum.unwrap()),
+        }],
+    });
+    (200, answer.to_string().into_bytes())
 }
 
 const MOVING: &[u8] = include_bytes!("data/moving.webp");
+const HERO: &[u8] = include_bytes!("data/moving.png");
 
 /// Portal 2 (620), a tool (7), and a store that knows Hades.
 fn web(path: &str, key: Option<&str>, address: &str) -> (u16, Vec<u8>) {
@@ -519,9 +819,15 @@ fn web(path: &str, key: Option<&str>, address: &str) -> (u16, Vec<u8>) {
     };
     match path {
         "/cdn/moving" => (200, MOVING.into()),
+        "/cdn/hero" => (200, HERO.into()),
+        "/releases/latest" => release(address),
+        path if path.starts_with("/files/") => (200, NEW_APP.into()),
         path if path.starts_with("/sgdb/") && key != Some("good") => (401, vec![]),
         path if path.starts_with("/sgdb/grids/steam/620") => {
             json(json!({"data": [{"url": format!("{address}/cdn/moving")}]}))
+        }
+        path if path.starts_with("/sgdb/heroes/steam/620") => {
+            json(json!({"data": [{"url": format!("{address}/cdn/hero")}]}))
         }
         path if path.starts_with("/steam/appdetails?appids=620&") => app("620", "game", "Valve"),
         path if path.starts_with("/steam/appdetails?appids=7&") => app("7", "tool", "Someone"),
@@ -621,60 +927,39 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
         !names(ui).contains(&"Some Tool".to_owned())
     });
     assert!(names(ui).contains(&"Portal 2".to_owned()));
-    let card = |id: &str| {
-        let cards = cards(ui.shelf.grid.upcast_ref());
-        cards
-            .into_iter()
-            .find(|card| card.item().is_some_and(|item| item.id() == id))
-            .unwrap()
-    };
     let rating = |id: &str| {
-        let button = card(id).rating();
+        choose(ui, id);
+        let button = &ui.hero.rating;
         button
             .is_visible()
-            .then(|| button.label().unwrap().to_string())
+            .then(|| button.tooltip_text().unwrap().to_string())
     };
     wait("the rating of a Steam game", || {
-        rating("steam_620").as_deref() == Some("Platinum")
+        rating("steam_620").as_deref() == Some("ProtonDB: Platinum · 1 report")
     });
     wait("the rating found by title", || {
-        rating("faugus_Hades").as_deref() == Some("Gold")
+        rating("faugus_Hades").is_some_and(|text| text.contains("Gold"))
     });
     assert_eq!(rating("alpha"), None);
-    pump(300);
-    shot(ui, "online");
+    assert!(root.join("art/steam_620").exists(), "its wide image");
 
-    // Only the card under the pointer moves
-    let picture = card("steam_620").cover();
+    // Only the cover of the game that is chosen moves
+    choose(ui, "alpha");
+    pump(300);
+    let picture = tile(ui, "steam_620").unwrap().cover();
     let still = picture.paintable();
     pump(200);
     assert_eq!(picture.paintable(), still);
-    card("steam_620").set_playing(true);
+    choose(ui, "steam_620");
     let mut seen = BTreeSet::new();
     wait("three frames", || {
         seen.insert(picture.paintable().unwrap().as_ptr() as usize);
         seen.len() > 3
     });
-    card("steam_620").set_playing(false);
+    pump(300);
+    shot(ui, "online");
+    choose(ui, "alpha");
     wait("the first frame", || picture.paintable() == still);
-
-    action(ui, "details", Some("steam_620"));
-    let mut seen = BTreeSet::new();
-    wait("the cover of the page to move", || {
-        seen.insert(ui.details.cover.paintable().unwrap().as_ptr() as usize);
-        seen.len() > 4
-    });
-    assert_eq!(
-        ui.details.rating.tooltip_text().unwrap(),
-        "ProtonDB: Platinum · 1 report"
-    );
-    pump(400);
-    shot(ui, "online-details");
-    ui.navigation.pop();
-    pump(500);
-    let stopped = ui.details.cover.paintable();
-    pump(200);
-    assert_eq!(ui.details.cover.paintable(), stopped);
 
     // The answers are known: nothing is asked again
     server.asked();
@@ -686,7 +971,7 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     let asked: Vec<_> = server.asked().into_iter().map(|asked| asked.path).collect();
     assert!(asked.is_empty(), "{asked:?}");
 
-    // Off again: the badges go away
+    // Off again: the ratings go away
     let preferences = ui.preferences();
     preferences.online.protondb.set_active(false);
     wait("no ratings", || rating("steam_620").is_none());
@@ -696,92 +981,8 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     });
 }
 
-fn home(ui: &Rc<MainWindow>, root: &Path) {
-    ui.window.set_default_size(1170, 880);
-    let games = names(ui);
-    let recent = || -> Vec<String> {
-        let buttons = ui.rail.buttons();
-        buttons
-            .iter()
-            .map(|button| button.tooltip_text().unwrap().to_string())
-            .collect()
-    };
-    wait("the row of recent games", || {
-        ui.rail_revealer.is_child_revealed()
-    });
-    // Only the ones that were played, in their order
-    assert!(!recent().is_empty() && recent().len() < games.len());
-    assert_eq!(recent()[..], games[..recent().len()]);
-
-    // Side by side, from the left
-    let width: i32 = ui.rail.buttons().iter().map(|button| button.width()).sum();
-    assert!(width <= 110 * recent().len() as i32, "{width}");
-
-    // The banner follows what is pointed at, and stays on it
-    action(ui, "point-at", Some("alpha"));
-    action(ui, "point-at", Some("beta"));
-    wait("the banner", || ui.banner.title.label() == "Gamma");
-    pump(400);
-    shot(ui, "home");
-    ui.rail.buttons()[0].grab_focus();
-    let first = recent()[0].clone();
-    wait("the banner to follow the focus", || {
-        ui.banner.title.label() == first
-    });
-
-    // Playing from the row moves the game to the front, and the focus goes with it
-    let last = ui.rail.buttons().pop().unwrap();
-    let name = last.tooltip_text().unwrap().to_string();
-    last.grab_focus();
-    last.emit_clicked();
-    wait("the game to be the first", || recent()[0] == name);
-    assert_eq!(focus(ui), Some(last.upcast()));
-
-    // The buttons of the banner act on its game
-    action(ui, "point-at", Some("beta"));
-    wait("the banner", || ui.banner.title.label() == "Gamma");
-    // As a click does
-    ui.banner.details.grab_focus();
-    ui.banner.details.emit_clicked();
-    wait("the page of the game", || {
-        ui.details.title.label() == "Gamma" && ui.details.title.is_mapped()
-    });
-    ui.navigation.pop();
-    // Dates are in seconds
-    pump(1100);
-    ui.banner.play.emit_clicked();
-    wait("the game to be played", || {
-        file(root, "beta")["last_played"] != json!(0) && recent()[0] == "Gamma"
-    });
-
-    // A hidden game leaves both
-    action(ui, "hide", Some("beta"));
-    wait("another game", || {
-        recent()[0] != "Gamma" && ui.banner.title.label() != "Gamma"
-    });
-    action(ui, "undo", None);
-
-    // A search needs the room, and so does a window that is small
-    action(ui, "search", None);
-    wait("no banner", || !ui.home.is_child_revealed());
-    action(ui, "search", None);
-    wait("the banner again", || ui.home.is_child_revealed());
-    ui.window.set_default_size(1170, 700);
-    // Everything goes away for a frame when a breakpoint applies: wait for both
-    wait("the banner without the row in a short window", || {
-        ui.banner.widget.is_mapped() && !ui.rail.widget.is_mapped()
-    });
-    ui.window.set_default_size(400, 880);
-    wait("a narrow window", || {
-        ui.window.width() == 400 && !ui.rail.widget.is_mapped()
-    });
-    pump(400);
-    shot(ui, "home-narrow");
-    ui.window.set_default_size(1170, 880);
-    wait("the row again", || ui.rail.widget.is_mapped());
-}
-
 fn controller(ui: &Rc<MainWindow>, root: &Path) {
+    ui.window.set_default_size(1170, 880);
     let press = |button| {
         ui.on_pad(Event::Button(1, button, true));
         ui.on_pad(Event::Button(1, button, false));
@@ -789,161 +990,163 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     };
     let legend = || ui.hint_bar.text();
     let is_shown = || ui.hint_bar.widget.reveals_child();
-    let card = || {
-        focus(ui)
-            .and_then(|focus| focus.first_child())
-            .and_downcast::<Card>()
-    };
-    let name = || {
-        card()
-            .and_then(|card| card.item())
-            .map(|item| item.game().name.clone())
-    };
-    let in_sidebar = || focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.sidebar.list));
-    let columns = columns_shown(ui);
+    let in_hero = || focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.hero.widget));
+    let in_tabs = || focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.top.tabs.widget));
     let games = names(ui);
-    assert!(ui.window.is_active() && columns > 2 && games.len() > columns + 1);
-    if !ui.split.shows_sidebar() {
-        action(ui, "sidebar", None);
-        pump(500);
-    }
-    let columns = columns_shown(ui).min(columns);
+    assert!(ui.window.is_active() && games.len() > 6);
 
     // Being connected is not being used
     ui.on_pad(Event::Connected(0, Family::Xbox));
     ui.on_pad(Event::Connected(1, Family::Playstation));
     assert!(!is_shown());
 
-    ui.shelf
-        .grid
-        .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
-    ui.shelf.grid.grab_focus();
-    wait("the first card", || name().as_ref() == Some(&games[0]));
+    ui.games.select(0);
+    ui.games.grab_focus();
     press(Button::DPadRight);
-    assert_eq!(name().as_ref(), Some(&games[1]));
-    assert!(is_shown());
+    assert_eq!(current(ui), games[1]);
+    assert!(is_shown() && in_games(ui));
     assert_eq!(
         legend(),
         [
             "Cross Play",
-            "Square Menu",
+            "Square Game Menu",
             "Triangle Search",
             "L1 R1 Sources",
-            "OPTIONS Sidebar"
+            "OPTIONS Main Menu"
         ]
     );
-    wait("the banner to follow", || {
-        ui.banner.title.label() == games[1]
-    });
+    assert_eq!(ui.hero.title.label(), games[1]);
     pump(300);
     shot(ui, "controller-playstation");
-    press(Button::DPadDown);
-    assert_eq!(name().as_ref(), games.get(columns + 1));
-    press(Button::DPadUp);
     press(Button::DPadLeft);
-    assert_eq!(name().as_ref(), Some(&games[0]));
+    press(Button::DPadLeft);
+    assert_eq!(current(ui), games[0], "it stops at the first");
 
     // The stick, with the other controller, whose symbols are shown
     ui.on_pad(Event::Stick(0, Axis::LeftStickX, 1.0));
-    assert_eq!(name().as_ref(), Some(&games[1]));
+    assert_eq!(current(ui), games[1]);
     assert_eq!(legend()[0], "A Play");
-    wait("a held direction to repeat", || {
-        name().is_some() && name().as_ref() != Some(&games[1])
-    });
+    wait("a held direction to repeat", || current(ui) == games[3]);
     ui.on_pad(Event::Stick(0, Axis::LeftStickX, 0.0));
-    let stopped = name();
+    let stopped = current(ui);
     pump(600);
-    assert_eq!(name(), stopped);
-    shot(ui, "controller-xbox");
+    assert_eq!(current(ui), stopped);
 
-    // Up from the first row: recent games, banner, and back
-    ui.shelf
-        .grid
-        .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
-    ui.shelf.grid.grab_focus();
+    // Up from the row: the buttons of the game, the tabs, and back
     press(Button::DPadUp);
-    let in_rail = || focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.rail.widget));
-    assert!(in_rail());
-    assert_eq!(legend()[..2], ["Cross Play", "Triangle Search"]);
-    press(Button::DPadUp);
-    assert!(focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.banner.widget)));
+    assert!(ui.hero.play.has_focus());
     assert_eq!(legend()[0], "Cross Select");
-    press(Button::DPadDown);
-    assert!(in_rail());
-    press(Button::DPadDown);
-    assert!(name().is_some());
-
-    // The sidebar is to the left of the first column
-    ui.shelf
-        .grid
-        .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
-    ui.shelf.grid.grab_focus();
-    press(Button::DPadLeft);
-    assert!(in_sidebar());
+    press(Button::DPadRight);
+    assert!(ui.hero.favorite.has_focus());
+    for _ in 0..6 {
+        press(Button::DPadRight);
+    }
+    assert!(ui.hero.more.is_ancestor(&ui.hero.widget) && in_hero());
+    press(Button::DPadUp);
+    press(Button::DPadUp);
+    assert!(in_tabs());
+    press(Button::DPadRight);
+    press(Button::South);
+    wait("the next tab", || ui.top.tabs.selected() != Shown::All);
     assert_eq!(
-        legend(),
-        ["Cross Select", "L1 R1 Sources", "OPTIONS Sidebar"]
+        names(ui).len(),
+        rows(ui)[1]
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
     );
-    press(Button::DPadRight);
-    assert!(name().is_some() && !in_sidebar());
+    assert_ne!(ui.top.tabs.selected(), Shown::All);
+    press(Button::LeftTrigger);
+    press(Button::LeftTrigger);
+    assert_eq!(ui.top.tabs.selected(), Shown::All);
+    assert!(in_tabs());
+    press(Button::DPadDown);
+    assert!(in_hero());
+    press(Button::DPadDown);
+    assert!(in_games(ui));
     press(Button::RightTrigger);
-    assert_ne!(ui.sidebar.selected(), Shown::All);
+    assert!(ui.top.tabs.selected() != Shown::All && in_games(ui));
     press(Button::LeftTrigger);
-    press(Button::LeftTrigger);
-    assert_eq!(ui.sidebar.selected(), Shown::All);
-    press(Button::Start);
-    assert!(!ui.split.shows_sidebar());
-    press(Button::Start);
-    assert!(ui.split.shows_sidebar() && in_sidebar());
-    press(Button::DPadRight);
 
-    // The menu of a game, and its page
-    pump(500);
-    ui.shelf
-        .grid
-        .scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
-    ui.shelf.grid.grab_focus();
+    // In the grids
+    for (layout, id, _) in &Layout::ALL[1..] {
+        action(ui, "layout", Some(id));
+        pump(400);
+        let columns = columns_shown(ui);
+        assert!(columns > 1 && games.len() > columns);
+        ui.games.select(0);
+        ui.games.grab_focus();
+        press(Button::DPadRight);
+        assert_eq!(current(ui), games[1]);
+        press(Button::DPadLeft);
+        press(Button::DPadDown);
+        assert_eq!(current(ui), games[columns]);
+        for _ in 0..games.len() / columns + 1 {
+            press(Button::DPadDown);
+        }
+        assert!(ui.games.position() as usize / columns == (games.len() - 1) / columns);
+        ui.games.select(0);
+        press(Button::DPadUp);
+        if *layout == Layout::Split {
+            assert!(in_tabs());
+            press(Button::DPadDown);
+            assert!(in_games(ui));
+            press(Button::DPadLeft);
+            assert!(ui.hero.play.has_focus());
+            for _ in 0..4 {
+                press(Button::DPadRight);
+            }
+        } else {
+            assert!(ui.hero.play.has_focus());
+            press(Button::DPadDown);
+        }
+        assert!(in_games(ui), "{id}");
+        assert_eq!(current(ui), games[0]);
+    }
+    action(ui, "layout", Some("stage"));
+    pump(400);
+
+    // The menu of a game
     press(Button::DPadRight);
-    let game = name().unwrap();
+    let game = current(ui);
     press(Button::West);
     wait("the menu", || legend() == ["Cross Select", "Circle Close"]);
+    pump(300);
+    shot(ui, "game-menu");
     // Nothing behind the menu reacts
     press(Button::North);
-    assert!(!ui.shelf.search_bar.is_search_mode());
+    assert!(!ui.top.is_searching());
     press(Button::East);
     wait("the menu to close", || legend().len() > 2);
-    assert_eq!(name().as_ref(), Some(&game));
-    press(Button::West);
-    wait("the menu", || legend().len() == 2);
     pump(200);
-    press(Button::South);
-    wait("the page of the game", || {
-        ui.details.title.is_mapped() && ui.details.title.label() == game
-    });
-    pump(500);
-    assert_eq!(legend(), ["Cross Select", "Circle Back"]);
-    let play = focus(ui);
-    press(Button::DPadRight);
-    assert_ne!(focus(ui), play);
-    press(Button::East);
-    wait("the library", || !ui.details.title.is_mapped());
-    pump(500);
-    assert_eq!(name().as_ref(), Some(&game), "the focus is where it was");
+    assert!(in_games(ui) && current(ui) == game);
+    let was = ui.find("alpha").is_some();
+    assert!(was);
 
     // Searching
     press(Button::North);
-    assert!(ui.shelf.search_bar.is_search_mode());
+    assert!(ui.top.is_searching());
     assert_eq!(legend(), ["Circle Close Search"]);
-    pump(400);
+    pump(300);
     press(Button::DPadDown);
-    assert!(name().is_some(), "from the search to its results");
+    assert!(in_games(ui), "from the search to its results");
     assert_eq!(
         legend(),
-        ["Cross Play", "Square Menu", "Circle Close Search"]
+        ["Cross Play", "Square Game Menu", "Circle Close Search"]
     );
     press(Button::East);
-    assert!(!ui.shelf.search_bar.is_search_mode());
-    pump(500);
+    assert!(!ui.top.is_searching());
+    pump(300);
+
+    // The main menu
+    press(Button::Start);
+    wait("the main menu", || legend().len() == 2);
+    press(Button::East);
+    wait("the main menu to close", || legend().len() > 2);
+    press(Button::East);
+    assert!(in_games(ui));
 
     // A dialog
     let dialog = ui.preferences();
@@ -962,14 +1165,10 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     });
     pump(400);
 
-    // Cross on a card plays it, also when a click shows the details
+    // Cross on a game plays it
     fs::remove_file(root.join("ran")).unwrap();
-    let position = names(ui).iter().position(|name| name == "Alpha").unwrap() as u32;
-    ui.shelf
-        .grid
-        .scroll_to(position, gtk::ListScrollFlags::FOCUS, None);
-    ui.shelf.grid.grab_focus();
-    wait("Alpha", || name().as_deref() == Some("Alpha"));
+    choose(ui, "alpha");
+    ui.games.grab_focus();
     press(Button::South);
     wait("the game to run", || root.join("ran").exists());
 
@@ -989,16 +1188,17 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     assert!(is_shown());
     dialog.hint_style.set_selected(2);
     assert_eq!(legend()[0], "Cross Select");
-    dialog.show_continue_playing.set_active(false);
-    wait("no row of recent games", || {
-        !ui.rail_revealer.reveals_child()
-    });
+    dialog.layout.set_selected(1);
+    assert_eq!(ui.stage.layout(), Layout::Split);
+    dialog.check_updates.set_active(true);
     pump(400);
     shot(ui, "controller-preferences");
     dialog.hint_mode.set_selected(0);
-    dialog.show_continue_playing.set_active(true);
     let saved = Settings::load(root.join("settings.json"));
-    assert!(saved.show_continue_playing && saved.hint_style == HintStyle::Playstation);
+    assert!(saved.layout == Layout::Split && saved.hint_style == HintStyle::Playstation);
+    assert!(saved.check_updates);
+    dialog.check_updates.set_active(false);
+    dialog.layout.set_selected(0);
     dialog.dialog.force_close();
     wait("the preferences to close", || {
         ui.window.visible_dialog().is_none()
@@ -1012,7 +1212,7 @@ fn collections(ui: &Rc<MainWindow>, root: &Path) {
     action(ui, "favorite", Some("alpha"));
     assert_eq!(file(root, "alpha")["favorite"], true);
     assert_eq!(rows(ui)[1], "Favorites 1");
-    ui.sidebar.select(&Shown::Favorites);
+    ui.top.tabs.select(&Shown::Favorites);
     assert_eq!(names(ui), ["Alpha"]);
 
     // Creating one with a game, and adding another game to it
@@ -1043,7 +1243,7 @@ fn collections(ui: &Rc<MainWindow>, root: &Path) {
         rows(ui)[1..4],
         ["Favorites 1", "Finish in 2027 2", "With Friends 1"]
     );
-    ui.sidebar.select(&collection("Finish in 2027"));
+    ui.top.tabs.select(&collection("Finish in 2027"));
     let shown: BTreeSet<_> = names(ui).into_iter().collect();
     assert_eq!(
         shown,
@@ -1064,12 +1264,9 @@ fn collections(ui: &Rc<MainWindow>, root: &Path) {
     action(ui, "sort", Some("last_played"));
     pump(500);
     shot(ui, "collection");
-    action(ui, "details", Some("alpha"));
-    assert!(ui.details.dates.label().contains("Play time: 8 h 20 min"));
-    pump(600);
-    shot(ui, "collection-details");
-    ui.navigation.pop();
-    pump(500);
+    choose(ui, "alpha");
+    let facts = ui.hero.facts.label().replace('\u{a0}', " ");
+    assert!(facts.contains("8 h 20 min"), "{facts}");
 
     // Renaming and deleting, with undo
     let (dialog, entry) = ui.edit_collection().unwrap();
@@ -1079,7 +1276,7 @@ fn collections(ui: &Rc<MainWindow>, root: &Path) {
     entry.set_text(" Someday ");
     dialog.emit_by_name::<()>("response", &[&"rename"]);
     dialog.force_close();
-    assert_eq!(ui.sidebar.selected(), collection("Someday"));
+    assert_eq!(ui.top.tabs.selected(), collection("Someday"));
     assert_eq!(names(ui).len(), 2);
     assert_eq!(file(root, "beta")["collections"], json!(["Someday"]));
     wait("the dialog to close", || {
@@ -1088,11 +1285,11 @@ fn collections(ui: &Rc<MainWindow>, root: &Path) {
     let (dialog, _) = ui.edit_collection().unwrap();
     dialog.emit_by_name::<()>("response", &[&"delete"]);
     dialog.force_close();
-    assert_eq!(ui.sidebar.collections(), ["With Friends"]);
-    assert_eq!(ui.sidebar.selected(), Shown::All);
+    assert_eq!(ui.top.tabs.collections(), ["With Friends"]);
+    assert_eq!(ui.top.tabs.selected(), Shown::All);
     assert!(file(root, "beta").get("collections").is_none());
     action(ui, "undo", None);
-    assert_eq!(ui.sidebar.collections(), ["Someday", "With Friends"]);
+    assert_eq!(ui.top.tabs.collections(), ["Someday", "With Friends"]);
 
     // As it was
     for id in ["alpha", "beta"] {
@@ -1120,14 +1317,13 @@ fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path, services
     assert!(Settings::load(root.join("settings.json")).cover_launches_game);
     fs::remove_file(root.join("ran")).unwrap();
     pump(200);
-    click(&ui, "Alpha");
+    activate(&ui, "Alpha");
     wait("a click to play", || root.join("ran").exists());
 
     let before = names(&ui);
     dialog.remove_all.emit_by_name::<()>("activated", &[]);
     wait("an empty library", || {
-        ui.shelf.stack.visible_child_name().as_deref() == Some("empty")
-            && !dialog.dialog.is_mapped()
+        ui.stage.is_empty() && ui.empty.title() == "No Games" && !dialog.dialog.is_mapped()
     });
     pump(300);
     shot(&ui, "empty");
@@ -1163,9 +1359,27 @@ fn action(ui: &MainWindow, name: &str, target: Option<&str>) {
     WidgetExt::activate_action(&ui.window, &format!("win.{name}"), target.as_ref()).unwrap();
 }
 
-fn click(ui: &MainWindow, name: &str) {
+/// As Enter or two clicks do.
+fn activate(ui: &MainWindow, name: &str) {
     let position = names(ui).iter().position(|shown| shown == name).unwrap() as u32;
-    ui.shelf.grid.emit_by_name::<()>("activate", &[&position]);
+    ui.games.row.emit_by_name::<()>("activate", &[&position]);
+}
+
+fn choose(ui: &Rc<MainWindow>, id: &str) {
+    ui.show_game(&ui.find(id).unwrap());
+}
+
+fn current(ui: &MainWindow) -> String {
+    ui.games.current().unwrap().game().name.clone()
+}
+
+fn tile(ui: &MainWindow, id: &str) -> Option<Tile> {
+    let mut tiles = ui.games.tiles().into_iter();
+    tiles.find(|tile| tile.item().is_some_and(|item| item.id() == id))
+}
+
+fn in_games(ui: &MainWindow) -> bool {
+    focus(ui).is_some_and(|focus| focus.is_ancestor(&ui.games.view))
 }
 
 fn focus(ui: &MainWindow) -> Option<gtk::Widget> {
@@ -1178,8 +1392,9 @@ fn file(root: &Path, id: &str) -> Value {
 }
 
 fn rows(ui: &MainWindow) -> Vec<String> {
-    let texts = labels(ui.sidebar.list.upcast_ref());
-    texts.chunks(2).map(|row| row.join(" ")).collect()
+    let rows = ui.top.tabs.rows().into_iter();
+    rows.map(|(shown, count)| format!("{} {count}", shown.title()))
+        .collect()
 }
 
 fn labels(widget: &gtk::Widget) -> Vec<String> {
@@ -1187,10 +1402,6 @@ fn labels(widget: &gtk::Widget) -> Vec<String> {
         .iter()
         .map(|label| label.label().into())
         .collect()
-}
-
-fn cards(widget: &gtk::Widget) -> Vec<Card> {
-    descendants(widget)
 }
 
 fn descendants<T: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Vec<T> {
@@ -1263,7 +1474,7 @@ fn write_library(root: &Path) {
 }
 
 fn names(ui: &MainWindow) -> Vec<String> {
-    let items = ui.shelf.shown.iter::<gtk::glib::Object>();
+    let items = ui.games.shown.iter::<gtk::glib::Object>();
     items
         .map(|item| {
             item.unwrap()

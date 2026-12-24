@@ -7,14 +7,18 @@ use gtk::glib;
 
 use crate::game::Game;
 use crate::platform::{base_source, source_name};
+use crate::settings::Layout;
 use crate::ui::import_page::ImportPage;
 use crate::ui::online_page::OnlinePage;
+use crate::update::VERSION;
 
 pub struct Preferences {
     pub dialog: adw::PreferencesDialog,
     pub exit_after_launch: adw::SwitchRow,
     pub cover_launches_game: adw::SwitchRow,
-    pub show_continue_playing: adw::SwitchRow,
+    pub layout: adw::ComboRow,
+    pub check_updates: adw::SwitchRow,
+    pub check_now: gtk::Button,
     pub hint_mode: adw::ComboRow,
     pub hint_style: adw::ComboRow,
     pub remove_all: adw::ButtonRow,
@@ -28,17 +32,28 @@ impl Preferences {
             .title("Exit After Launching Games")
             .build();
         let cover_launches_game = adw::SwitchRow::builder()
-            .title("Cover Image Launches Game")
-            .subtitle("Swaps the behavior of the cover image and the play button")
+            .title("Play With One Click")
+            .subtitle("One click on a cover plays the game. Off, it takes two")
             .build();
         let behavior = adw::PreferencesGroup::builder().title("Behavior").build();
         behavior.add(&exit_after_launch);
         behavior.add(&cover_launches_game);
-        let show_continue_playing = adw::SwitchRow::builder()
-            .title("Continue Playing")
-            .subtitle("The games played last, above the library. Needs a tall window")
+        let check_updates = adw::SwitchRow::builder()
+            .title("Check When Lambda Starts")
+            .subtitle("Asks GitHub for the last version, and sends nothing about you or your games")
             .build();
-        behavior.add(&show_continue_playing);
+        let check_now = gtk::Button::builder()
+            .label("Check Now")
+            .valign(gtk::Align::Center)
+            .build();
+        let version = adw::ActionRow::builder()
+            .title("Version")
+            .subtitle(VERSION)
+            .build();
+        version.add_suffix(&check_now);
+        let updates = adw::PreferencesGroup::builder().title("Updates").build();
+        updates.add(&version);
+        updates.add(&check_updates);
 
         let choice = |title: &str, subtitle: &str, choices: &[&str]| {
             adw::ComboRow::builder()
@@ -47,6 +62,10 @@ impl Preferences {
                 .model(&gtk::StringList::new(choices))
                 .build()
         };
+        let names = Layout::ALL.map(|(.., name)| name);
+        let layout = choice("Layout", "How the library is arranged", &names);
+        let appearance = adw::PreferencesGroup::builder().title("Appearance").build();
+        appearance.add(&layout);
         let hint_mode = choice(
             "Button Hints",
             "What each button does, at the bottom of the window",
@@ -73,8 +92,10 @@ impl Preferences {
             .title("General")
             .icon_name("user-home-symbolic")
             .build();
+        page.add(&appearance);
         page.add(&behavior);
         page.add(&controller);
+        page.add(&updates);
         page.add(&danger);
         let dialog = adw::PreferencesDialog::new();
         dialog.add(&page);
@@ -84,7 +105,9 @@ impl Preferences {
             dialog,
             exit_after_launch,
             cover_launches_game,
-            show_continue_playing,
+            layout,
+            check_updates,
+            check_now,
             hint_mode,
             hint_style,
             remove_all,

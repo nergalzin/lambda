@@ -15,6 +15,7 @@
     <file alias="legendary-source-symbolic.svg">icons/legendary-source-symbolic.svg</file>
     <file alias="lutris-source-symbolic.svg">icons/lutris-source-symbolic.svg</file>
     <file alias="retroarch-source-symbolic.svg">icons/retroarch-source-symbolic.svg</file>
+    <file alias="star-outline-symbolic.svg">icons/star-outline-symbolic.svg</file>
     <file alias="steam-source-symbolic.svg">icons/steam-source-symbolic.svg</file>
   </gresource>
   <gresource prefix="/io/github/nergalzin/Lambda/consoles">

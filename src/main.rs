@@ -12,7 +12,7 @@ use lambda::library::Library;
 use lambda::online::Services;
 use lambda::settings::Settings;
 use lambda::ui::window::MainWindow;
-use lambda::{APP_ID, gamepad, launch, playtime, search_provider};
+use lambda::{APP_ID, fonts, gamepad, launch, playtime, search_provider, update};
 
 fn library() -> Library {
     Library::new(glib::user_data_dir().join("lambda"))
@@ -55,10 +55,12 @@ fn track() -> Option<glib::ExitCode> {
 }
 
 fn main() -> glib::ExitCode {
+    update::enter_appimage();
     if let Some(code) = track() {
         return code;
     }
     launch::enable_tracking();
+    fonts::load(&glib::user_cache_dir().join("lambda"));
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
@@ -94,7 +96,7 @@ fn main() -> glib::ExitCode {
     );
     app.connect_handle_local_options(|_, options| {
         if options.contains("version") {
-            println!("Lambda {}", env!("CARGO_PKG_VERSION"));
+            println!("Lambda {}", update::VERSION);
             return ControlFlow::Break(glib::ExitCode::SUCCESS);
         }
         if options.contains("search-provider") {
@@ -132,7 +134,9 @@ fn main() -> glib::ExitCode {
         }
         glib::ExitCode::SUCCESS
     });
-    app.run()
+    let code = app.run();
+    update::start_next();
+    code
 }
 
 fn open_window(app: &adw::Application) -> Rc<MainWindow> {

@@ -57,7 +57,7 @@ pub enum Action {
     GameMenu,
     PreviousSource,
     NextSource,
-    Sidebar,
+    MainMenu,
 }
 
 impl Action {
@@ -73,7 +73,7 @@ impl Action {
             Button::West => Self::GameMenu,
             Button::LeftTrigger => Self::PreviousSource,
             Button::RightTrigger => Self::NextSource,
-            Button::Start => Self::Sidebar,
+            Button::Start => Self::MainMenu,
             _ => return None,
         })
     }

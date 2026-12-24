@@ -29,8 +29,8 @@ for tool in cargo pkg-config glib-compile-resources; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
 [ ${#missing[@]} -eq 0 ] || die "Missing: ${missing[*]}. The README lists what is needed."
-pkg-config --exists 'gtk4 >= 4.14' 'libadwaita-1 >= 1.6' openssl libudev sqlite3 ||
-    die "GTK 4.14, libadwaita 1.6, OpenSSL, udev or SQLite is missing, or is too old. The README lists what is needed."
+pkg-config --exists 'gtk4 >= 4.14' 'libadwaita-1 >= 1.6' openssl libudev sqlite3 fontconfig ||
+    die "GTK 4.14, libadwaita 1.6, OpenSSL, udev, SQLite or fontconfig is missing, or is too old. The README lists what is needed."
 
 LIST="$PREFIX/share/lambda-launcher/installed-files"
 if [ -e "$PREFIX/bin/lambda" ] && [ ! -f "$LIST" ]; then
@@ -56,10 +56,12 @@ install -Dm644 "$ROOT/data/$SEARCH.ini" "$PREFIX/share/gnome-shell/search-provid
 install -Dm644 "$ROOT/data/$SEARCH.service" "$PREFIX/share/dbus-1/services/$SEARCH.service"
 sed -i "s|^Exec=lambda|Exec=$PREFIX/bin/lambda|" "$PREFIX/share/dbus-1/services/$SEARCH.service"
 mkdir -p "$(dirname "$LIST")"
+# Where the app finds the script that updates it
+printf '%s\n' "$ROOT" > "$(dirname "$LIST")/source"
 printf '%s\n' bin/lambda "$ICONS/scalable/apps/$APP_ID.svg" "$ICONS/symbolic/apps/$APP_ID-symbolic.svg" \
     "share/applications/$APP_ID.desktop" "share/metainfo/$APP_ID.metainfo.xml" \
     "share/gnome-shell/search-providers/$SEARCH.ini" "share/dbus-1/services/$SEARCH.service" \
-    share/lambda-launcher/installed-files > "$LIST"
+    share/lambda-launcher/source share/lambda-launcher/installed-files > "$LIST"
 
 # So that the menu notices it now. Not having these tools is fine
 update-desktop-database -q "$PREFIX/share/applications" 2>/dev/null || true

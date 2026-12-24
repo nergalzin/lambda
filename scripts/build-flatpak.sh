@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Lambda.flatpak, one file that installs Lambda on any computer with Flatpak.
+# Builds dist/Lambda-VERSION-ARCHITECTURE.flatpak, one file that installs Lambda on any computer with Flatpak.
 # The first time it downloads about 2 GB of tools, for your user only.
 set -euo pipefail
 APP_ID=io.github.nergalzin.Lambda
@@ -15,8 +15,11 @@ else
     die "flatpak-builder is missing. Run: flatpak install --user flathub org.flatpak.Builder"
 fi
 cd "$ROOT"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+FILE="dist/Lambda-$VERSION-$(uname -m).flatpak"
+mkdir -p dist
 "${builder[@]}" --user --install-deps-from=flathub --force-clean --disable-rofiles-fuse \
     --state-dir=.flatpak-builder --repo=.flatpak-repo .flatpak-build "build-aux/$APP_ID.json"
 flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
-    .flatpak-repo Lambda.flatpak "$APP_ID"
-echo "Done. To install or update it: flatpak install --user Lambda.flatpak"
+    .flatpak-repo "$FILE" "$APP_ID"
+echo "Done. To install or update it: flatpak install --user $FILE"

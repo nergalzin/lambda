@@ -13,7 +13,22 @@ A game launcher for Linux, written in Rust with GTK 4 and libadwaita. It is the 
 It imports the games of your launchers, and adds, edits, hides, removes and launches them, with the
 mouse, the keyboard or a controller.
 
-![The library: a banner with the game in focus, the games played last, the covers with their launcher and ProtonDB rating, and the legend of the controller](docs/screenshots/library.png)
+![The Stage layout: the image of the game that is chosen fills the window, with its name, play time, ProtonDB rating and buttons, over a row with the other covers](docs/screenshots/stage.png)
+
+## Layouts
+
+Choose one in the main menu, under Layout, or in Preferences.
+
+| Layout | How it is |
+|---|---|
+| **Stage** (the default) | The game takes the window, over a row with the others |
+| **Split** | The game stays on the left, and the grid on the right scrolls |
+| **Scroll** | The game on top and a grid below. The top gets small when you scroll |
+
+| | |
+|---|---|
+| ![The Split layout](docs/screenshots/split.png) | ![The Scroll layout](docs/screenshots/scroll.png) |
+| **Split** | **Scroll** |
 
 ## Screenshots
 
@@ -22,26 +37,62 @@ for them.
 
 | | |
 |---|---|
-| ![The page of a game](docs/screenshots/game.png) | ![The collections of a game](docs/screenshots/collections.png) |
-| **The page of a game**, with its play time and ProtonDB rating | **Collections.** A game can be in many |
+| ![A collection, with the PlayStation symbols](docs/screenshots/collection.png) | ![The collections of a game](docs/screenshots/collections.png) |
+| **A collection**, with the PlayStation symbols | **Collections.** A game can be in many |
 | ![The import preferences](docs/screenshots/import.png) | ![The online preferences](docs/screenshots/online.png) |
 | **Import** from ten sources, each with its switch | **Online services**, off until you turn them on |
 
-![A collection in light mode, with the sidebar and the PlayStation symbols](docs/screenshots/collection-light.png)
-
-**A collection in light mode**, with the sidebar and the legend with PlayStation symbols.
-
 ## Install
 
-There are two ways, and none needs `sudo`. Choose one: with both, the menu shows only one of them.
+There are three ways, and none needs `sudo`. Choose one.
 
-| | From the source code | Flatpak |
-|---|---|---|
-| Best for | Arch, CachyOS and other up to date systems | Any system with Flatpak |
-| Library | `~/.local/share/lambda` | `~/.var/app/io.github.nergalzin.Lambda` |
+| | AppImage | Flatpak | From the source code |
+|---|---|---|---|
+| Best for | Trying it: one file, nothing to install | Any system with Flatpak | Arch, CachyOS and other up to date systems |
+| In the applications menu | No, unless you add it | Yes | Yes |
+| Library | `~/.local/share/lambda` | `~/.var/app/io.github.nergalzin.Lambda` | `~/.local/share/lambda` |
 
-Both add Lambda to the applications menu, with its icon. On the first run Lambda copies the library
-of Gamerdeck or Cartridges, if you have one. The original is only read, and the copy is made once.
+On the first run Lambda copies the library of Gamerdeck or Cartridges, if you have one. The original
+is only read, and the copy is made once.
+
+The AppImage and the Flatpak are in the [releases](https://github.com/nergalzin/lambda/releases), for
+x86_64 computers.
+
+### AppImage
+
+1. Download the file that ends in `.AppImage` and put it in a folder where it can stay.
+2. Let it run: in your file manager, open its Properties and turn on "Executable as Program", or run
+   `chmod +x Lambda-*.AppImage`.
+3. Open it with two clicks.
+
+It needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, Debian 13 and later). On older systems, use the
+Flatpak. To have it in the applications menu, open it with
+[Gear Lever](https://flathub.org/apps/it.mijorus.gearlever).
+
+**Update:** in the main menu, Check for Updates.
+
+**Uninstall:** delete the file. Your library and settings stay in the folders listed in
+[Files](#files): delete them too if you do not want them.
+
+### Flatpak
+
+1. Download the file that ends in `.flatpak`.
+2. In the folder where it is, run:
+
+   ```sh
+   flatpak install --user ./Lambda-*.flatpak
+   ```
+
+3. Open Lambda from the applications menu.
+
+**Update:** in the main menu, Check for Updates.
+
+**Uninstall:** `flatpak uninstall --user io.github.nergalzin.Lambda` keeps your library and settings.
+Add `--delete-data` to delete them too.
+
+The Flatpak can read and write your files, to find the libraries of the launchers; use the network,
+for the online services and the updates; read your controllers; and run commands outside of the
+sandbox, which is how it starts your games and installs its updates.
 
 ### From the source code
 
@@ -49,11 +100,11 @@ of Gamerdeck or Cartridges, if you have one. The original is only read, and the 
    installs packages of the system):
 
    ```sh
-   sudo pacman -S --needed git rust pkgconf gtk4 libadwaita openssl sqlite systemd-libs glib2-devel
+   sudo pacman -S --needed git rust pkgconf gtk4 libadwaita openssl sqlite fontconfig systemd-libs glib2-devel
    ```
 
    On other systems: Rust 1.92, GTK 4.14 and libadwaita 1.6, or newer, `glib-compile-resources`, and
-   the development files of OpenSSL, SQLite and udev.
+   the development files of OpenSSL, SQLite, fontconfig and udev.
 2. Get the code and install it:
 
    ```sh
@@ -64,39 +115,25 @@ of Gamerdeck or Cartridges, if you have one. The original is only read, and the 
 
 3. Open Lambda from the applications menu, or run `~/.local/bin/lambda`.
 
-**Update:** in the same folder, run `scripts/update.sh`. Your library and settings stay.
+**Update:** in the main menu, Check for Updates, which downloads the new code and builds it. Or run
+`scripts/update.sh` in the same folder. Keep that folder: both need it.
 
 **Uninstall:** run `scripts/uninstall.sh`. It removes what was installed, and asks before deleting
 your library and settings. `--keep-data` and `--delete-data` skip the question. Then you can delete
 the folder with the code.
 
-### Flatpak
+## Updates
 
-1. Get the code as above, and build the package. The first time it downloads about 2 GB of tools:
+Check for Updates, in the main menu, asks GitHub for the last version. If there is a new one, Lambda
+shows what changed and installs it when you say so, checking first that the file is the one that was
+published. Your library and settings stay.
 
-   ```sh
-   flatpak install --user flathub org.flatpak.Builder
-   scripts/build-flatpak.sh
-   ```
-
-2. Install it:
-
-   ```sh
-   flatpak install --user Lambda.flatpak
-   ```
-
-**Update:** run `git pull`, and then `scripts/build-flatpak.sh` and the command of step 2 again.
-
-**Uninstall:** `flatpak uninstall --user io.github.nergalzin.Lambda` keeps your library and settings.
-Add `--delete-data` to delete them too.
-
-The Flatpak can read and write your files, to find the libraries of the launchers; use the network,
-for the online services; read your controllers; and run commands outside of the sandbox, which is
-how it starts your games.
+In Preferences, under Updates, Lambda can also check every time it starts. That is off until you turn
+it on. The question says nothing about you or your games.
 
 ## Search from GNOME
 
-With the Flatpak, the games also appear in the search of GNOME. Installed in `~/.local` they do not,
+With the Flatpak, the games also appear in the search of GNOME. With the others they do not,
 because GNOME only looks in the folders of the system. Hidden games never appear.
 
 From a terminal, `lambda --search TEXT` opens with a search and `lambda --launch ID` launches a game.
@@ -104,12 +141,13 @@ The ID is the name of its file in `games/`, without `.json`.
 
 ## Use it
 
-- Click a card, or press Enter on it, to open the page of the game. The button on its corner plays
-  it at once. A preference swaps the two.
-- Right click a card (or press the Menu key) for the rest: edit, hide, remove, open its launcher.
+- Click a cover to choose the game, and Play, two clicks or Enter to play it. A preference makes one
+  click enough.
+- Right click a cover (or press the Menu key) for the rest: edit, hide, remove, open its launcher,
+  search it on the web. The button with three dots has the same.
 - Type anywhere to search by name or developer. Enter goes to the results.
-- The banner shows the game under the pointer or with the focus. Below it, Continue Playing has the
-  games played last, when the window is taller than 820 pixels. A preference hides it.
+- The tabs on top show the favorites, the collections and each source.
+- The image behind the game is the one Steam keeps in your computer, one from SteamGridDB, or the cover.
 - Hidden games are in the menu, under "Show Hidden".
 
 | Keys | What they do |
@@ -119,8 +157,7 @@ The ID is the name of its file in `games/`, without `.json`.
 | Ctrl+I | Import games |
 | Ctrl+Z | Undo an import, hiding, removing, or changing a collection |
 | Ctrl+H | Show the hidden games |
-| F9 | Show or hide the list of sources |
-| Delete | Remove the game of the page |
+| Delete | Remove the game that is chosen |
 | Ctrl+, | Preferences |
 | Ctrl+Q | Quit |
 
@@ -128,15 +165,15 @@ Removing a game only marks its file as removed (`"removed": true`); the file and
 
 ## Favorites and collections
 
-The menu of a game, and the buttons of its page, add it to the favorites and to your collections. A
-game can be in many. "Collections…" also creates new ones. Both appear in the sidebar.
+The buttons and the menu of a game add it to the favorites and to your collections. A game can be in
+many. "Collections…" also creates new ones. Both appear in the tabs.
 
 To rename or delete a collection, open it and use the pencil on top. Its games stay in the library.
 A collection goes away with its last game.
 
 ## Play time
 
-The page of a game and the banner show how long you played it, and the menu can sort by it.
+Beside its name, a game shows how long you played it, and the menu can sort by it.
 
 - **Steam, Lutris, Heroic and Faugus** count it themselves. Lambda reads their numbers from this
   computer, without the internet, so they include what you played before. With more than one Steam
@@ -163,7 +200,7 @@ keep it always, or never, and choose its symbols.
 | X | Square | Menu of the game |
 | Y | Triangle | Search |
 | LB, RB | L1, R1 | Previous and next source |
-| Menu | Options | Show or hide the list of sources |
+| Menu | Options | Main menu |
 
 Lambda ignores the controller while another window is in front, so it does nothing while you play.
 
@@ -182,14 +219,14 @@ every time Lambda starts.
 
 ## Online services
 
-All of them are off until you turn them on in Preferences, under Online. With them off, Lambda does
-not use the internet.
+All of them are off until you turn them on in Preferences, under Online. With them off, Lambda only
+uses the internet when you check for updates.
 
 | Service | What it gives | What it is sent |
 |---|---|---|
-| ProtonDB | A badge with how well each game runs on Linux | The Steam ID of the game. For games of other launchers, their title goes to the Steam store to find it |
+| ProtonDB | How well each game runs on Linux | The Steam ID of the game. For games of other launchers, their title goes to the Steam store to find it |
 | Steam | The developer of your Steam games. Apps that are not games are removed, with Undo | The Steam ID of the games |
-| SteamGridDB | Covers for the games you import, or for all with Update Covers | Your key, and the Steam ID or the title of the games |
+| SteamGridDB | Covers and backgrounds for the games you import, or for all with Update Covers | Your key, and the Steam ID or the title of the games |
 
 To use SteamGridDB:
 
@@ -197,18 +234,18 @@ To use SteamGridDB:
    [its preferences](https://www.steamgriddb.com/profile/preferences/api).
 2. Paste it in Preferences, Online, API Key. It is kept in `~/.config/lambda/settings.json`, which
    only your user can read, and is only sent to SteamGridDB.
-3. Turn on Download Covers.
+3. Turn on Download Covers and Backgrounds.
 
-Covers can be animated (GIF, WebP or PNG). They move under the pointer and in the page of the game,
+Covers can be animated (GIF, WebP or PNG). The one of the game that is chosen moves,
 unless animations are off in your system. A cover you chose yourself is never replaced.
 
 ## Files
 
 | Folder | What it has |
 |---|---|
-| `~/.local/share/lambda` | The games (`games/*.json`) and their covers (`covers/`) |
+| `~/.local/share/lambda` | The games (`games/*.json`) their covers (`covers/`) and backgrounds (`art/`) |
 | `~/.config/lambda` | The settings |
-| `~/.cache/lambda` | The ratings of ProtonDB, kept for a week |
+| `~/.cache/lambda` | The ratings of ProtonDB, kept for a week, and the font of the names |
 
 The game files use the format of Cartridges. Keys that Lambda does not know are kept.
 
@@ -223,6 +260,19 @@ library. It needs KWin and Pillow.
 virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 `LAMBDA_SHOTS=folder` also saves pictures of the window.
 
+`scripts/build-appimage.sh` and `scripts/build-flatpak.sh` build the packages, in `dist`. The first one
+works in a Debian of its own, in `~/.cache/lambda-appimage`, which `--clean` deletes. The second one
+needs `flatpak install --user flathub org.flatpak.Builder`.
+
+### Publish a version
+
+1. Change the version in `Cargo.toml` and say what is new in
+   `data/io.github.nergalzin.Lambda.metainfo.xml`. Commit and push.
+2. Run `scripts/build-release.sh`.
+3. In GitHub, create a release with the tag `v` and the version, like `v0.2.0`. Add the two files of
+   `dist` without changing their names: the updates look for them. What you write there is what the app
+   shows.
+
 | Path | What it is |
 |---|---|
 | `src/game.rs`, `library.rs`, `query.rs`, `launch.rs`, `platform.rs`, `dates.rs`, `settings.rs` | The logic, without widgets |
@@ -234,12 +284,18 @@ virtual display (it needs `kwin_wayland` and `dbus-run-session`).
 | `src/host.rs` | Files and programs outside of the Flatpak |
 | `src/search_provider.rs` | The search of GNOME |
 | `src/playtime.rs` | Reading and counting the play time |
-| `src/artwork.rs` | Turning images into covers and blurred backdrops |
+| `src/artwork.rs` | Turning images into covers |
+| `src/art.rs` | Finding the image behind a game, and its color |
+| `src/fonts.rs` | The font of the names |
+| `src/update.rs` | Installing a new version, and what an AppImage needs |
 | `src/covers.rs` | Decoding covers in the background, with a 64 MB cache |
 | `src/ui/window.rs` | The window: it owns the games and everything that changes them |
-| `src/ui/shelf.rs`, `card.rs`, `item.rs` | The grid with its search, a card, and a game as a list item |
-| `src/ui/sidebar.rs`, `details.rs`, `editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The other parts of the window |
-| `src/ui/home.rs`, `banner.rs`, `rail.rs` | What is above the library |
+| `src/ui/stage.rs` | The page: its three layouts and the image behind |
+| `src/ui/current.rs`, `hero.rs` | The game that is chosen |
+| `src/ui/games.rs`, `tile.rs`, `item.rs` | The row and the grid, a cover, and a game as a list item |
+| `src/ui/top.rs`, `tabs.rs` | The bar on top, with the tabs and the search |
+| `src/ui/updates.rs` | Checking for updates |
+| `src/ui/editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The dialogs |
 | `src/ui/controller.rs`, `hints.rs` | Moving with a controller, and the legend |
 | `src/ui/collections.rs` | Favorites and collections |
 | `src/ui/online.rs` | What the window does with the online services |
@@ -253,6 +309,7 @@ and the Cartridges contributors.
 
 The icon of the app is based on the one of Cartridges, by kramo and contributors, modified in 2026
 (GPL-3.0-or-later). The console icons have their own licenses: see
-[data/consoles/README.md](data/consoles/README.md).
+[data/consoles/README.md](data/consoles/README.md). The names of the games are written with a font made
+from Archivo (SIL Open Font License 1.1): see [data/fonts/README.md](data/fonts/README.md).
 
 Lambda is not affiliated with or endorsed by Valve.

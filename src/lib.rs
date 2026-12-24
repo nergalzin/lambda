@@ -4,10 +4,12 @@
 //! widgets and is tested without a display; `artwork`, `covers` and `ui` are the GTK side.
 
 pub mod animation;
+pub mod art;
 pub mod artwork;
 pub mod covers;
 pub mod dates;
 pub mod emulators;
+pub mod fonts;
 pub mod game;
 pub mod gamepad;
 pub mod host;
@@ -21,5 +23,6 @@ pub mod query;
 pub mod search_provider;
 pub mod settings;
 pub mod ui;
+pub mod update;
 
 pub const APP_ID: &str = "io.github.nergalzin.Lambda";

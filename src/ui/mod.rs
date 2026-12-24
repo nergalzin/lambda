@@ -2,22 +2,25 @@ use std::sync::Once;
 
 use gtk::{gdk, gio};
 
-pub mod banner;
-pub mod card;
+use crate::update;
+
 pub mod collections;
 mod controller;
-pub mod details;
+mod current;
 pub mod editor;
+pub mod games;
+pub mod hero;
 pub mod hints;
-mod home;
 pub mod import_page;
 pub mod item;
 mod online;
 pub mod online_page;
 pub mod preferences;
-pub mod rail;
-pub mod shelf;
-pub mod sidebar;
+pub mod stage;
+pub mod tabs;
+pub mod tile;
+pub mod top;
+pub mod updates;
 pub mod window;
 
 /// Icons and style, for the whole process.
@@ -28,14 +31,18 @@ fn load_resources() {
         let Some(display) = gdk::Display::default() else {
             return;
         };
-        gtk::IconTheme::for_display(&display)
-            .add_resource_path("/io/github/nergalzin/Lambda/icons");
+        let icons = gtk::IconTheme::for_display(&display);
+        icons.add_resource_path("/io/github/nergalzin/Lambda/icons");
+        if let Some(folder) = update::appimage_icons() {
+            icons.add_search_path(folder);
+        }
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("../../data/style.css"));
         gtk::style_context_add_provider_for_display(
             &display,
             &css,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+            // Themes of the user are for common windows: they would break this page
+            gtk::STYLE_PROVIDER_PRIORITY_USER + 1,
         );
     });
 }

@@ -159,7 +159,7 @@ fn animations_are_kept_and_still_images_converted() {
         let cover = artwork::prepare(&Image::Cover(file.clone()), folder.path(), 1).unwrap();
         assert_eq!(cover.extension, expected, "{name}");
         assert!(cover.texture.width() >= 60);
-        assert!(artwork::backdrop(&file).is_some(), "{name}");
+        assert!(lambda::art::load(&file).is_some(), "{name}");
         if expected != "tiff" {
             assert_eq!(fs::read(&cover.file).unwrap(), fs::read(&file).unwrap());
             // Cut in the middle, as an interrupted copy

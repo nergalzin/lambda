@@ -1,100 +1,183 @@
-/* 15 px around the library, 12 px between cards */
-gridview.library {
-  padding: 9px;
-  background: none;
+/* The library. It is dark in light mode too: its color is the one of the game */
+stage {
+  color: white;
 }
 
-gridview.library > child {
-  padding: 6px;
-  background: none;
-  border-radius: 18px;
+.top {
+  min-height: 60px;
+  padding: 0 12px 0 40px;
 }
 
-/* The app a game came from, on its cover */
-button.platform-badge {
-  min-width: 26px;
-  min-height: 26px;
+.top button.flat,
+.top menubutton > button {
+  color: white;
+  border-radius: 8px;
+}
+
+.tabs {
   padding: 0;
 }
 
-button.platform-badge image {
-  -gtk-icon-size: 14px;
+button.tab {
+  min-height: 34px;
+  padding: 0 9px;
+  font-weight: 600;
+  background: none;
+  color: alpha(white, 0.72);
+  border-radius: 6px;
+  box-shadow: none;
 }
 
-/* Behind the blurred cover, which is dimmed by its opacity */
-.details {
-  background: @window_bg_color;
+button.tab:hover {
+  color: white;
+}
+
+button.tab:checked {
+  color: white;
+  box-shadow: inset 0 -2px white;
+  border-radius: 0;
+}
+
+button.tab:checked:focus-visible {
+  border-radius: 6px;
+}
+
+.top entry {
+  color: white;
+  background: alpha(black, 0.42);
+  border-radius: 8px;
+}
+
+stage > statuspage {
+  color: white;
+}
+
+/* The game that is chosen */
+.game-title {
+  font-family: "Lambda Display", sans-serif;
+  letter-spacing: -0.012em;
+  line-height: 0.92;
+}
+
+.game-title.size-1 { font-size: 34px; }
+.game-title.size-2 { font-size: 46px; }
+.game-title.size-3 { font-size: 60px; }
+.game-title.size-4 { font-size: 78px; }
+.game-title.size-5 { font-size: 100px; }
+
+.facts {
+  font-size: 16px;
+  color: alpha(white, 0.78);
+}
+
+.facts link { color: white; }
+
+button.fact {
+  min-height: 28px;
+  padding: 0 8px;
+  color: white;
+  font-weight: 600;
+  border-radius: 6px;
+}
+
+.dot {
+  min-width: 10px;
+  min-height: 10px;
+  border-radius: 99px;
 }
 
 /* How well a game runs on Linux, in the colors of ProtonDB */
-button.rating {
-  min-height: 20px;
-  padding: 0 9px;
-  border-radius: 99px;
-  font-size: 11px;
+.dot.platinum { background: #b4c7dc; }
+.dot.gold { background: #cfb53b; }
+.dot.silver { background: #a6a6a6; }
+.dot.bronze { background: #cd7f32; }
+.dot.borked { background: #ef4a55; }
+.dot.pending { background: #8a8a90; }
+
+.hero button.play {
+  min-height: 52px;
+  padding: 0 38px;
+  font-size: 18px;
   font-weight: 700;
-  color: #1b1b1f;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-}
-
-.details button.rating {
-  min-height: 26px;
-  padding: 0 13px;
-  font-size: 13px;
-}
-
-button.rating.platinum { background: #b4c7dc; }
-button.rating.gold { background: #cfb53b; }
-button.rating.silver { background: #a6a6a6; }
-button.rating.bronze { background: #cd7f32; }
-button.rating.borked { background: #c62f34; color: white; }
-button.rating.pending { background: #66666b; color: white; }
-
-/* The banner: the blurred cover, under a veil that melts it into the window with
-   the accent color of the system */
-.banner {
-  border-bottom: 1px solid alpha(currentColor, 0.1);
-}
-
-.banner .backdrop {
-  opacity: 0.55;
-}
-
-.banner .veil {
-  background-image: linear-gradient(
-    to right,
-    alpha(@window_bg_color, 0.92) 0%,
-    alpha(mix(@window_bg_color, @accent_bg_color, 0.2), 0.55) 55%,
-    alpha(mix(@window_bg_color, @accent_bg_color, 0.2), 0.5) 100%
-  );
-}
-
-.banner button.client {
-  min-height: 26px;
-  padding: 0 12px;
-  border-radius: 99px;
-}
-
-.banner button.rating {
-  min-height: 26px;
-  padding: 0 13px;
-  font-size: 13px;
-}
-
-/* Continue Playing */
-button.rail-item {
-  padding: 6px;
-  border-radius: 12px;
-}
-
-.rail-cover {
+  color: #111;
+  background: white;
   border-radius: 8px;
+}
+
+.hero button.play:hover { background: #e4e6e5; }
+.hero button.play:active { background: #cdd0ce; }
+
+.hero button.round,
+.hero menubutton.round > button {
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0;
+  color: white;
+  background: alpha(black, 0.36);
+  border-radius: 8px;
+}
+
+.hero button.round:hover,
+.hero menubutton.round > button:hover {
+  background: alpha(black, 0.6);
+}
+
+.hero button:focus-visible,
+.hero menubutton > button:focus-visible,
+.top button:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+
+/* The games */
+listview.games,
+gridview.games {
+  background: none;
+  color: white;
+}
+
+listview.games { padding: 6px 42px 24px 42px; }
+gridview.games { padding: 6px 20px 24px 20px; }
+
+listview.games > row,
+gridview.games > child {
+  background: none;
+  outline: none;
+  border-radius: 0;
+}
+
+listview.games > row { padding: 0 5px; }
+gridview.games > child { padding: 7px; }
+
+tile {
+  border-radius: 6px;
+  background: alpha(white, 0.13);
+  transition: filter 140ms ease-out;
+}
+
+tile label {
+  padding: 8px;
+  font-weight: 700;
+  color: white;
+}
+
+listview.games tile:not(.current) { filter: brightness(0.82); }
+listview.games tile:hover { filter: none; }
+gridview.games tile:hover { filter: brightness(1.12); }
+
+tile.current {
+  outline: 2px solid alpha(white, 0.6);
+  outline-offset: 2px;
+}
+
+.games:focus-within tile.current {
+  outline: 3px solid white;
 }
 
 /* What the buttons of the controller do */
 .hint-strip {
-  border-top: 1px solid alpha(currentColor, 0.1);
-  background: @headerbar_bg_color;
+  color: white;
+  background: #0d100f;
 }
 
 .hint-items {
@@ -114,7 +197,7 @@ button.rail-item {
 
 .pad.pill {
   border-radius: 7px;
-  color: @headerbar_fg_color;
+  color: white;
   background: alpha(currentColor, 0.2);
 }
 

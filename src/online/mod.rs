@@ -2,6 +2,7 @@
 //! outside of this folder uses the network.
 
 pub mod protondb;
+pub mod releases;
 pub mod steam;
 pub mod steamgriddb;
 
@@ -47,6 +48,10 @@ pub struct Services {
     pub steam: String,
     pub protondb: String,
     pub sgdb: String,
+    /// The last version of Lambda
+    pub releases: String,
+    /// The files of every version start with this
+    pub downloads: String,
     /// The folder of the answers that are kept.
     pub cache: PathBuf,
 }
@@ -57,6 +62,8 @@ impl Services {
             steam: "https://store.steampowered.com/api".into(),
             protondb: "https://www.protondb.com/api/v1/reports/summaries".into(),
             sgdb: "https://www.steamgriddb.com/api/v2".into(),
+            releases: "https://api.github.com/repos/nergalzin/lambda/releases/latest".into(),
+            downloads: "https://github.com/nergalzin/lambda/releases/download/".into(),
             cache: glib::user_cache_dir().join("lambda"),
         }
     }
