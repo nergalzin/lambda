@@ -14,6 +14,7 @@ use crate::import::{self, Places, Plan, Scan, Source};
 use crate::library::Library;
 use crate::online::Services;
 use crate::online::protondb::Ratings;
+use crate::online::steamgriddb::Kind;
 use crate::platform::{badge, client_command};
 use crate::playtime;
 use crate::query::SortMode;
@@ -353,7 +354,10 @@ impl MainWindow {
                 this.choose_collections(item);
             }),
             on_game("background", |this, item| {
-                this.choose_background(item);
+                this.choose_image(item, Kind::Background);
+            }),
+            on_game("cover", |this, item| {
+                this.choose_image(item, Kind::Cover);
             }),
             on_game("open-client", Self::open_client),
             on_game("protondb", |this, item| {

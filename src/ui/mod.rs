@@ -4,7 +4,6 @@ use gtk::{gdk, gio};
 
 use crate::update;
 
-pub mod background;
 pub mod collections;
 mod controller;
 mod current;
@@ -12,6 +11,7 @@ pub mod editor;
 pub mod games;
 pub mod hero;
 pub mod hints;
+pub mod images;
 pub mod import_page;
 pub mod item;
 mod online;

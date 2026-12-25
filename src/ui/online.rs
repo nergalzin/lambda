@@ -11,7 +11,7 @@ use gtk::{gio, glib};
 use crate::art;
 use crate::artwork::NewCover;
 use crate::game::Game;
-use crate::import::Image;
+use crate::import::{Image, steam as steam_images};
 use crate::online::{Failure, OnlineSettings, steam, steam_id, steamgriddb};
 use crate::ui::item::GameItem;
 use crate::ui::online_page::OnlinePage;
@@ -314,6 +314,43 @@ impl MainWindow {
     pub(super) async fn find_background(self: &Rc<Self>, item: &GameItem) {
         let game = item.game().clone();
         self.make_art(item, &game, &CoverRun::default()).await;
+    }
+
+    /// Go back to the cover its launcher or SteamGridDB has. Without one, the cover stays.
+    pub(super) async fn find_cover(self: &Rc<Self>, item: &GameItem) {
+        let game = item.game().clone();
+        let changes = self.covers.changes(&game.game_id);
+        let (prefer, import) = {
+            let settings = self.settings.borrow();
+            (settings.online.sgdb_prefer, settings.import.clone())
+        };
+        let (places, of_steam) = (self.places.clone(), game.clone());
+        let image = gio::spawn_blocking(move || {
+            art::of_steam(&places, &import, &of_steam, &steam_images::COVERS)
+        });
+        let image = image.await.ok().flatten().map(Image::Cover);
+        let run = CoverRun::default();
+        let mut cover = None;
+        for downloads in [prefer, !prefer] {
+            cover = if downloads {
+                self.download_cover(&game, &run).await
+            } else {
+                self.own_image(&game, image.clone()).await
+            };
+            if cover.is_some() {
+                break;
+            }
+        }
+        // The user may have chosen another one meanwhile
+        if self.covers.changes(&game.game_id) != changes {
+            return;
+        }
+        match cover {
+            Some(cover) => {
+                self.set_cover(item, cover, false);
+            }
+            None => self.toast(&format!("No other cover was found for {}", game.name)),
+        }
     }
 
     /// Download the wide image of a game that has none in this computer.

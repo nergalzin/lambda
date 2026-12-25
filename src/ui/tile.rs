@@ -358,6 +358,7 @@ pub fn game_menu(game: &Game) -> gio::Menu {
         (favorite, "win.favorite"),
         ("Collections…", "win.collections"),
         ("Edit", "win.edit"),
+        ("Cover…", "win.cover"),
         ("Background…", "win.background"),
         (if game.hidden { "Unhide" } else { "Hide" }, "win.hide"),
         ("Remove", "win.remove"),

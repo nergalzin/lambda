@@ -1,4 +1,4 @@
-//! Choosing the image behind a game: from SteamGridDB, or a file.
+//! Choosing the cover of a game, or the image behind it: from SteamGridDB, or a file.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -9,6 +9,8 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 
 use crate::art;
+use crate::artwork::{self, NewCover};
+use crate::import::Image;
 use crate::online::Failure;
 use crate::online::steamgriddb::{self, Kind, Picture, Results};
 use crate::ui::item::GameItem;
@@ -20,7 +22,7 @@ const WORKERS: usize = 6;
 /// Typing a name must not ask for each letter.
 const SEARCH_DELAY: u32 = 600;
 
-pub struct BackgroundDialog {
+pub struct ImageDialog {
     pub dialog: adw::Dialog,
     pub search: gtk::SearchEntry,
     pub backgrounds: gtk::ToggleButton,
@@ -31,6 +33,7 @@ pub struct BackgroundDialog {
     pub status: adw::StatusPage,
     preferences: gtk::Button,
     pub scrolled: gtk::ScrolledWindow,
+    title: adw::WindowTitle,
     pages: gtk::Stack,
     toasts: adw::ToastOverlay,
     window: Weak<MainWindow>,
@@ -47,6 +50,11 @@ pub struct BackgroundDialog {
     choosing: Cell<bool>,
 }
 
+enum Chosen {
+    Background(tempfile::TempPath),
+    Cover(NewCover),
+}
+
 fn size(kind: Kind) -> (i32, i32) {
     match kind {
         Kind::Background => (320, 103),
@@ -58,8 +66,8 @@ fn failed(error: std::io::Error) -> Failure {
     Failure::Later(error.to_string())
 }
 
-impl BackgroundDialog {
-    fn new(window: &Rc<MainWindow>, item: &GameItem) -> Rc<Self> {
+impl ImageDialog {
+    fn new(window: &Rc<MainWindow>, item: &GameItem, kind: Kind) -> Rc<Self> {
         let name = item.game().name.clone();
         let search = gtk::SearchEntry::builder()
             .text(&name)
@@ -69,15 +77,16 @@ impl BackgroundDialog {
             .build();
         let backgrounds = gtk::ToggleButton::builder()
             .label("Backgrounds")
-            .active(true)
+            .active(kind == Kind::Background)
             .build();
         let covers = gtk::ToggleButton::builder()
             .label("Covers")
             .group(&backgrounds)
+            .active(kind == Kind::Cover)
             .build();
         let kinds = gtk::Box::builder().css_classes(["linked"]).build();
-        kinds.append(&backgrounds);
         kinds.append(&covers);
+        kinds.append(&backgrounds);
         let bar = gtk::Box::builder()
             .spacing(8)
             .margin_start(12)
@@ -135,16 +144,14 @@ impl BackgroundDialog {
         let automatic = gtk::Button::builder()
             .label("Use Automatic")
             .tooltip_text("Stop using the image you chose")
-            .sensitive(item.game().own_background)
             .build();
         let file = gtk::Button::with_label("Choose a File…");
         let bottom = gtk::ActionBar::new();
         bottom.pack_start(&automatic);
         bottom.pack_end(&file);
 
-        let header = adw::HeaderBar::builder()
-            .title_widget(&adw::WindowTitle::new("Background", &name))
-            .build();
+        let title = adw::WindowTitle::new("", &name);
+        let header = adw::HeaderBar::builder().title_widget(&title).build();
         let view = adw::ToolbarView::new();
         view.add_top_bar(&header);
         view.add_top_bar(&bar);
@@ -153,12 +160,14 @@ impl BackgroundDialog {
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&view));
         let dialog = adw::Dialog::builder()
-            .title("Background")
             .content_width(740)
             .content_height(640)
             .child(&toasts)
             // The search would take the arrows
-            .focus_widget(&backgrounds)
+            .focus_widget(match kind {
+                Kind::Background => &backgrounds,
+                Kind::Cover => &covers,
+            })
             .build();
 
         let this = Rc::new(Self {
@@ -172,6 +181,7 @@ impl BackgroundDialog {
             status,
             preferences,
             scrolled,
+            title,
             pages,
             toasts,
             window: Rc::downgrade(window),
@@ -183,6 +193,7 @@ impl BackgroundDialog {
             choosing: Cell::default(),
         });
         this.connect(&file);
+        this.show_kind();
         this
     }
 
@@ -201,7 +212,10 @@ impl BackgroundDialog {
         self.covers.connect_toggled(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |_| this.look()
+            move |_| {
+                this.show_kind();
+                this.look();
+            }
         ));
         self.more.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
@@ -230,11 +244,21 @@ impl BackgroundDialog {
             #[weak(rename_to = this)]
             self,
             move |_| {
-                if let Some(window) = this.window.upgrade()
-                    && window.set_background(&this.item, None)
-                {
-                    this.dialog.close();
+                let Some(window) = this.window.upgrade() else {
+                    return;
+                };
+                match this.kind() {
+                    Kind::Background => {
+                        if !window.set_background(&this.item, None) {
+                            return;
+                        }
+                    }
+                    Kind::Cover => {
+                        let item = this.item.clone();
+                        glib::spawn_future_local(async move { window.find_cover(&item).await });
+                    }
                 }
+                this.dialog.close();
             }
         ));
         file.connect_clicked(glib::clone!(
@@ -255,6 +279,18 @@ impl BackgroundDialog {
         } else {
             Kind::Background
         }
+    }
+
+    /// What is changed here: the title and the button to undo it follow.
+    fn show_kind(&self) {
+        let game = self.item.game();
+        let (title, is_chosen) = match self.kind() {
+            Kind::Background => ("Background", game.own_background),
+            Kind::Cover => ("Cover", game.own_cover || game.no_cover),
+        };
+        self.title.set_title(title);
+        self.dialog.set_title(title);
+        self.automatic.set_sensitive(is_chosen);
     }
 
     fn explain(&self, icon: &str, title: &str, text: &str, preferences: bool) {
@@ -301,8 +337,6 @@ impl BackgroundDialog {
         let online = window.settings.borrow().online.clone();
         if !online.uses_sgdb() {
             self.search.set_sensitive(false);
-            self.backgrounds.set_sensitive(false);
-            self.covers.set_sensitive(false);
             return self.explain(
                 "network-offline-symbolic",
                 "SteamGridDB Is Off",
@@ -477,7 +511,7 @@ impl BackgroundDialog {
         filter.set_name(Some("Images"));
         filter.add_pixbuf_formats();
         let chooser = gtk::FileDialog::builder()
-            .title("Background")
+            .title(self.title.title())
             .filters(&gio::ListStore::from_iter([filter]))
             .build();
         let window = self.dialog.root().and_downcast::<gtk::Window>();
@@ -509,7 +543,7 @@ impl BackgroundDialog {
         );
     }
 
-    /// Get an image with `write`, check it, and make it the background.
+    /// Get an image with `write`, check it, and make it the cover or the background.
     fn install(
         self: &Rc<Self>,
         write: impl FnOnce(&mut tempfile::NamedTempFile) -> Result<(), Failure> + Send + 'static,
@@ -523,15 +557,29 @@ impl BackgroundDialog {
         }
         // Not insensitive: that would lose the focus
         self.pages.set_opacity(0.5);
-        let library = window.library.root().to_owned();
+        let kind = self.kind();
+        let (library, folder) = (
+            window.library.root().to_owned(),
+            window.library.covers_dir(),
+        );
+        let scale = self.dialog.scale_factor();
         let this = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let file = gio::spawn_blocking(move || {
-                let mut file = art::temporary(&library).map_err(failed)?;
-                write(&mut file)?;
-                art::load(file.path())
-                    .map(|_| file.into_temp_path())
-                    .ok_or(Failure::Later("it is not an image".into()))
+            let chosen = gio::spawn_blocking(move || match kind {
+                Kind::Background => {
+                    let mut file = art::temporary(&library).map_err(failed)?;
+                    write(&mut file)?;
+                    art::load(file.path())
+                        .map(|_| Chosen::Background(file.into_temp_path()))
+                        .ok_or(Failure::Later("it is not an image".into()))
+                }
+                Kind::Cover => {
+                    let mut file = tempfile::NamedTempFile::new().map_err(failed)?;
+                    write(&mut file)?;
+                    artwork::prepare(&Image::Cover(file.path().into()), &folder, scale)
+                        .map(Chosen::Cover)
+                        .map_err(Failure::Later)
+                }
             })
             .await
             .unwrap_or_else(|_| Err(Failure::Later("unexpected error".into())));
@@ -541,16 +589,17 @@ impl BackgroundDialog {
             };
             this.choosing.set(false);
             this.pages.set_opacity(1.0);
-            match file {
-                Ok(file) => {
-                    if window.set_background(&this.item, Some(file)) {
-                        this.dialog.close();
-                    }
-                }
+            let is_saved = match chosen {
+                Ok(Chosen::Background(file)) => window.set_background(&this.item, Some(file)),
+                Ok(Chosen::Cover(cover)) => window.set_cover(&this.item, cover, true),
                 Err(failure) => {
                     eprintln!("{problem}: {failure:?}");
                     this.toast(problem);
+                    false
                 }
+            };
+            if is_saved {
+                this.dialog.close();
             }
         });
     }
@@ -563,11 +612,35 @@ fn thumbnail(url: &str, size: (i32, i32)) -> Option<gdk::Texture> {
 }
 
 impl MainWindow {
-    pub fn choose_background(self: &Rc<Self>, item: &GameItem) -> Rc<BackgroundDialog> {
-        let dialog = BackgroundDialog::new(self, item);
+    pub fn choose_image(self: &Rc<Self>, item: &GameItem, kind: Kind) -> Rc<ImageDialog> {
+        let dialog = ImageDialog::new(self, item, kind);
         dialog.dialog.present(Some(&self.window));
         dialog.look();
         dialog
+    }
+
+    /// `is_chosen` is whether the user picked it, which keeps the downloads from replacing it.
+    pub(super) fn set_cover(
+        self: &Rc<Self>,
+        item: &GameItem,
+        cover: NewCover,
+        is_chosen: bool,
+    ) -> bool {
+        let mut game = item.game().clone();
+        (game.no_cover, game.own_cover) = (false, is_chosen);
+        if let Err(error) = self.covers.install(&game.game_id, Some(cover)) {
+            self.toast(&format!(
+                "Couldn't save the cover of {}: {error}",
+                game.name
+            ));
+            return false;
+        }
+        if !self.update(item, game) {
+            return false;
+        }
+        // Without another image, the cover is also behind the game
+        self.image_changed(item);
+        true
     }
 
     /// Use an image behind a game, or go back to the one that is found by itself.

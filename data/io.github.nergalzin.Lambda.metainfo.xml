@@ -25,6 +25,15 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.1" date="2026-12-25">
+      <description>
+        <p>Choose the cover of each game.</p>
+        <ul>
+          <li>Cover…, in the menu of a game, searches covers and changes the one in the library</li>
+          <li>A cover that is chosen there no longer changes the background instead</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-25">
       <description>
         <p>Choose the background of each game.</p>

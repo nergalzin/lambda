@@ -148,7 +148,7 @@ The ID is the name of its file in `games/`, without `.json`.
 - Type anywhere to search by name or developer. Enter goes to the results.
 - The tabs on top show the favorites, the collections and each source.
 - The image behind the game is the one Steam keeps in your computer, one from SteamGridDB, or the cover.
-  To choose it yourself, see [Backgrounds](#backgrounds).
+  To choose it yourself, see [Covers and backgrounds](#covers-and-backgrounds).
 - Hidden games are in the menu, under "Show Hidden".
 
 | Keys | What they do |
@@ -164,19 +164,18 @@ The ID is the name of its file in `games/`, without `.json`.
 
 Removing a game only marks its file as removed (`"removed": true`); the file and the cover stay.
 
-## Backgrounds
+## Covers and backgrounds
 
-To change the image behind a game, right click its cover (or use the button with three dots) and open
-"Background…".
+Right click a cover (or use the button with three dots) and open "Cover…", to change the cover of the
+game, or "Background…", to change the image behind it. The two buttons on top go from one to the other.
 
-- It shows the backgrounds of SteamGridDB for that game. "Covers" shows the tall images, which suit
-  the Split layout. Click one to use it.
+- It shows the images SteamGridDB has for that game. Click one to use it.
 - If the game is not the right one, change the name on top.
 - "Choose a File…" uses an image of yours, also with SteamGridDB off. It is copied to the library.
 - "Use Automatic" goes back to the image Lambda finds by itself.
 
-The image you choose is used in the three layouts and is never replaced by a download. Searching needs
-[SteamGridDB](#online-services) turned on.
+The images you choose are never replaced by a download. The background is the same in the three
+layouts. Searching needs [SteamGridDB](#online-services) turned on.
 
 ## Favorites and collections
 
@@ -241,7 +240,7 @@ uses the internet when you check for updates.
 |---|---|---|
 | ProtonDB | How well each game runs on Linux | The Steam ID of the game. For games of other launchers, their title goes to the Steam store to find it |
 | Steam | The developer of your Steam games. Apps that are not games are removed, with Undo | The Steam ID of the games |
-| SteamGridDB | Covers and backgrounds for the games you import, or for all with Update Covers, and the ones you search in Background… | Your key, and the Steam ID or the title of the games, or the name you search |
+| SteamGridDB | Covers and backgrounds for the games you import, or for all with Update Covers, and the ones you search in Cover… and Background… | Your key, and the Steam ID or the title of the games, or the name you search |
 
 To use SteamGridDB:
 
@@ -282,11 +281,15 @@ needs `flatpak install --user flathub org.flatpak.Builder`.
 ### Publish a version
 
 1. Change the version in `Cargo.toml` and say what is new in
-   `data/io.github.nergalzin.Lambda.metainfo.xml`. Commit and push.
+   `data/io.github.nergalzin.Lambda.metainfo.xml`. Commit.
 2. Run `scripts/build-release.sh`.
-3. In GitHub, create a release with the tag `v` and the version, like `v0.2.0`. Add the two files of
-   `dist` without changing their names: the updates look for them. What you write there is what the app
-   shows.
+3. Run `scripts/publish.sh`. It shows what is new and the files, asks, and then pushes and creates the
+   tag and the release. `--dry-run` only shows them. It needs the
+   [GitHub CLI](https://cli.github.com), after `gh auth login`.
+
+Without the GitHub CLI, push and create a release in the page of GitHub with the tag `v` and the
+version, like `v0.2.0`. Add the two files of `dist` without changing their names: the updates look for
+them. What you write there is what the app shows.
 
 | Path | What it is |
 |---|---|
@@ -313,7 +316,7 @@ needs `flatpak install --user flathub org.flatpak.Builder`.
 | `src/ui/editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The dialogs |
 | `src/ui/controller.rs`, `hints.rs` | Moving with a controller, and the legend |
 | `src/ui/collections.rs` | Favorites and collections |
-| `src/ui/background.rs` | Choosing the image behind a game |
+| `src/ui/images.rs` | Choosing the cover of a game and the image behind it |
 | `src/ui/online.rs` | What the window does with the online services |
 | `examples/bench.rs` | Start time, memory and search time of a given library |
 | `examples/scan.rs` | Prints what an import would find, without changing anything |

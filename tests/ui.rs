@@ -19,6 +19,7 @@ use lambda::gamepad::{Event, Family};
 use lambda::import::{Places, Source};
 use lambda::library::Library;
 use lambda::online::Services;
+use lambda::online::steamgriddb::Kind;
 use lambda::settings::{HintStyle, Layout, Settings};
 use lambda::ui::item::GameItem;
 use lambda::ui::tabs::Shown;
@@ -1012,7 +1013,7 @@ fn own_background(ui: &Rc<MainWindow>, root: &Path) {
             .is_some_and(|art| art.tint.red() > art.tint.blue())
     });
     let item = ui.find("alpha").unwrap();
-    let dialog = ui.choose_background(&item);
+    let dialog = ui.choose_image(&item, Kind::Background);
     assert_eq!(dialog.status.title(), "SteamGridDB Is Off");
     assert!(!dialog.automatic.is_sensitive());
     pump(400);
@@ -1040,12 +1041,31 @@ fn own_background(ui: &Rc<MainWindow>, root: &Path) {
     assert!(is_blue());
     ui.set_layout(Layout::Stage);
 
-    let dialog = ui.choose_background(&item);
+    let dialog = ui.choose_image(&item, Kind::Background);
     dialog.automatic.emit_clicked();
     wait("the dialog to close", closed);
     wait("the cover again", || !is_blue());
     assert!(!root.join("art/alpha").exists());
     assert!(file(root, "alpha").get("own_background").is_none());
+    // Under Covers, a file changes the cover and not the background
+    let dialog = ui.choose_image(&item, Kind::Cover);
+    assert_eq!(dialog.dialog.title(), "Cover");
+    let old = ui.covers.changes("alpha");
+    dialog.use_file(root.join("bad.png"));
+    pump(300);
+    assert!(!closed() && ui.covers.changes("alpha") == old);
+    dialog.use_file(root.join("blue.png"));
+    wait("the dialog to close", closed);
+    assert!(ui.covers.changes("alpha") > old && !root.join("art/alpha").exists());
+    let saved = file(root, "alpha");
+    assert!(saved["own_cover"] == true && saved.get("own_background").is_none());
+    // There is no other: it stays
+    let dialog = ui.choose_image(&item, Kind::Cover);
+    dialog.automatic.emit_clicked();
+    wait("the dialog to close", closed);
+    pump(300);
+    assert!(root.join("covers/alpha.tiff").exists());
+    assert_eq!(file(root, "alpha")["own_cover"], true);
     let left = fs::read_dir(root.join("art")).unwrap().count();
     assert_eq!(left, 0, "nothing is left of the image that was refused");
 }
@@ -1061,7 +1081,7 @@ fn background(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     ui.window.visible_dialog().unwrap().force_close();
     wait("the dialog to close", closed);
 
-    let dialog = ui.choose_background(&ui.find("steam_620").unwrap());
+    let dialog = ui.choose_image(&ui.find("steam_620").unwrap(), Kind::Background);
     let count = || dialog.pictures.observe_children().n_items();
     let loaded = || {
         descendants::<gtk::Picture>(dialog.pictures.upcast_ref())
@@ -1152,8 +1172,33 @@ fn background(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     wait("the preferences to close", closed);
     assert_eq!(fs::read(&art).unwrap(), STILL);
 
+    // A cover changes the tile, and leaves the background
+    let item = ui.find("steam_620").unwrap();
+    let shown = || tile(ui, "steam_620").unwrap().cover().paintable();
+    let cover = |extension: &str| root.join(format!("covers/steam_620.{extension}"));
+    choose(ui, "alpha");
+    pump(300);
+    let old = shown();
+    let dialog = ui.choose_image(&item, Kind::Cover);
+    dialog.search.set_text("Other");
+    wait("a cover", || dialog.pictures.child_at_index(0).is_some());
+    dialog.pictures.child_at_index(0).unwrap().activate();
+    wait("the dialog to close", closed);
+    assert!(cover("tiff").exists() && !cover("webp").exists());
+    assert_eq!(file(root, "steam_620")["own_cover"], true);
+    assert_eq!(fs::read(&art).unwrap(), STILL);
+    wait("the new cover in the tile", || {
+        shown().is_some() && shown() != old
+    });
+    let dialog = ui.choose_image(&item, Kind::Cover);
+    dialog.automatic.emit_clicked();
+    wait("the automatic cover", || cover("webp").exists());
+    assert!(file(root, "steam_620").get("own_cover").is_none());
+    wait("the dialog to close", closed);
+    choose(ui, "steam_620");
+
     // Automatic downloads the first one again
-    let dialog = ui.choose_background(&ui.find("steam_620").unwrap());
+    let dialog = ui.choose_image(&ui.find("steam_620").unwrap(), Kind::Background);
     dialog.automatic.emit_clicked();
     wait("the automatic one", || {
         fs::read(&art).is_ok_and(|image| image == HERO)
