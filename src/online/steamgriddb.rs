@@ -38,6 +38,89 @@ struct Grid {
     url: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Background,
+    Cover,
+}
+
+/// An image to choose from.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Picture {
+    pub url: String,
+    /// A small one of the same
+    pub thumb: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+}
+
+#[derive(Debug)]
+pub struct Results {
+    /// What the service calls the game, to ask for the next page.
+    pub game: String,
+    pub pictures: Vec<Picture>,
+    pub has_more: bool,
+}
+
+#[derive(Deserialize)]
+struct PictureList {
+    #[serde(default)]
+    data: Vec<serde_json::Value>,
+    #[serde(default)]
+    total: u64,
+    #[serde(default)]
+    limit: u64,
+}
+
+/// The images there are for a game, the first ones or the ones of another page. Blocks.
+pub fn pictures(services: &Services, request: &Request, kind: Kind) -> Result<Results, Failure> {
+    if let Some(id) = &request.steam_id {
+        match more_pictures(services, &request.key, &format!("steam/{id}"), kind, 0) {
+            Ok(results) if results.pictures.is_empty() => {}
+            Err(Failure::NotFound) => {}
+            result => return result,
+        }
+    }
+    let game = format!("game/{}", search(services, request)?);
+    more_pictures(services, &request.key, &game, kind, 0)
+}
+
+pub fn more_pictures(
+    services: &Services,
+    key: &str,
+    game: &str,
+    kind: Kind,
+    page: u64,
+) -> Result<Results, Failure> {
+    let what = match kind {
+        Kind::Background => format!("heroes/{game}?"),
+        Kind::Cover => format!("grids/{game}?dimensions=600x900,660x930&"),
+    };
+    let url = format!(
+        "{}/{what}types=static&nsfw=false&humor=false&page={page}",
+        services.sgdb
+    );
+    let list: PictureList = get_json(&url, Some(key))?;
+    let has_more = !list.data.is_empty() && (page + 1) * list.limit < list.total;
+    // One that can't be read costs only that one
+    let pictures = list.data.into_iter();
+    let pictures = pictures.filter_map(|picture| serde_json::from_value(picture).ok());
+    Ok(Results {
+        game: game.into(),
+        pictures: pictures.collect(),
+        has_more,
+    })
+}
+
+/// Write an image, or its small one, to `file`. Blocks.
+pub fn download(url: &str, file: &mut impl Write) -> Result<(), Failure> {
+    // It is somewhere else, which must not get the key
+    let bytes = get(url, None, IMAGE_LIMIT)?;
+    file.write_all(&bytes).map_err(Failure::later)
+}
+
 /// Find a cover, download it and get it ready in `folder`. Blocks.
 pub fn cover(
     services: &Services,
@@ -79,8 +162,7 @@ pub fn hero(services: &Services, request: &Request, file: &mut impl Write) -> Re
         by_id
     };
     let hero = heroes.first().ok_or(Failure::NotFound)?;
-    let bytes = get(&hero.url, None, IMAGE_LIMIT)?;
-    file.write_all(&bytes).map_err(Failure::later)
+    download(&hero.url, file)
 }
 
 fn search(services: &Services, request: &Request) -> Result<u64, Failure> {

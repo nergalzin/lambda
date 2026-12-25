@@ -25,6 +25,16 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-25">
+      <description>
+        <p>Choose the background of each game.</p>
+        <ul>
+          <li>Background…, in the menu of a game, shows the backgrounds and covers of SteamGridDB to choose from</li>
+          <li>An image of yours can be the background too</li>
+          <li>The one you choose is used in the three layouts, and no download replaces it</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-24">
       <description>
         <p>A new interface, and updates from the app.</p>

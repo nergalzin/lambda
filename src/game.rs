@@ -35,6 +35,9 @@ pub struct Game {
     /// The user chose the cover: it is not replaced by a downloaded one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_cover: bool,
+    /// The user chose the image behind the game: it goes before every other one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_background: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub favorite: bool,
     /// The names of the collections it is in.
@@ -68,6 +71,7 @@ impl Game {
             missing: false,
             no_cover: false,
             own_cover: false,
+            own_background: false,
             favorite: false,
             collections: Vec::new(),
             emulator: None,

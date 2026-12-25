@@ -32,7 +32,7 @@ pub struct Art {
     pub tint: gdk::RGBA,
 }
 
-/// Where the wide images that were downloaded are.
+/// Where the images that were downloaded, or chosen by the user, are.
 pub fn folder(library: &Path) -> PathBuf {
     library.join("art")
 }
@@ -50,6 +50,11 @@ pub fn find(
     game: &Game,
     shape: Shape,
 ) -> Option<PathBuf> {
+    if game.own_background
+        && let Some(chosen) = downloaded(library, &game.game_id)
+    {
+        return Some(chosen);
+    }
     let cover = || covers::find(&library.join("covers"), &game.game_id);
     match shape {
         Shape::Wide => downloaded(library, &game.game_id)
@@ -130,6 +135,30 @@ fn tint(image: &Pixbuf) -> Option<gdk::RGBA> {
     let darker = (BRIGHTEST / vivid.iter().sum::<f32>()).min(1.0);
     let [red, green, blue] = vivid.map(|value| value * darker);
     Some(gdk::RGBA::new(red, green, blue, 1.0))
+}
+
+/// A small one to choose from, cut to the shape of `size`: all of them take the same place. Blocks.
+pub fn thumbnail(path: &Path, size: (i32, i32)) -> Option<gdk::Texture> {
+    let image = artwork::open(path).ok()?;
+    let (width, height) = (f64::from(image.width()), f64::from(image.height()));
+    let scale = (f64::from(size.0) / width).max(f64::from(size.1) / height);
+    let side = |size: i32, whole: i32| ((f64::from(size) / scale).round() as i32).clamp(1, whole);
+    let (width, height) = (side(size.0, image.width()), side(size.1, image.height()));
+    let (x, y) = ((image.width() - width) / 2, (image.height() - height) / 2);
+    let small = image.new_subpixbuf(x, y, width, height).scale_simple(
+        size.0,
+        size.1,
+        InterpType::Bilinear,
+    )?;
+    Some(gdk::Texture::for_pixbuf(&small))
+}
+
+/// Go back to the image that is found by itself.
+pub fn remove(library: &Path, game_id: &str) -> std::io::Result<()> {
+    match fs::remove_file(folder(library).join(game_id)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Keep an image that was downloaded.

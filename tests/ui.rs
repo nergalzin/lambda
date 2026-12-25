@@ -53,12 +53,14 @@ fn main() {
     add(&ui, dir.path());
     import(&ui, dir.path());
     layouts(&ui);
+    own_background(&ui, dir.path());
     assert!(
         server.asked().is_empty(),
         "nothing is sent until the user wants it"
     );
     updates(&ui, dir.path(), &server);
     online(&ui, dir.path(), &server);
+    background(&ui, dir.path(), &server);
     controller(&ui, dir.path());
     collections(&ui, dir.path());
     preferences(&app, ui, dir.path(), services);
@@ -809,6 +811,7 @@ fn release(address: &str) -> (u16, Vec<u8>) {
 }
 
 const MOVING: &[u8] = include_bytes!("data/moving.webp");
+const STILL: &[u8] = include_bytes!("data/still.webp");
 const HERO: &[u8] = include_bytes!("data/moving.png");
 
 /// Portal 2 (620), a tool (7), and a store that knows Hades.
@@ -820,6 +823,8 @@ fn web(path: &str, key: Option<&str>, address: &str) -> (u16, Vec<u8>) {
     match path {
         "/cdn/moving" => (200, MOVING.into()),
         "/cdn/hero" => (200, HERO.into()),
+        "/cdn/still" => (200, STILL.into()),
+        "/cdn/garbage" => (200, b"garbage".into()),
         "/releases/latest" => release(address),
         path if path.starts_with("/files/") => (200, NEW_APP.into()),
         path if path.starts_with("/sgdb/") && key != Some("good") => (401, vec![]),
@@ -827,7 +832,23 @@ fn web(path: &str, key: Option<&str>, address: &str) -> (u16, Vec<u8>) {
             json(json!({"data": [{"url": format!("{address}/cdn/moving")}]}))
         }
         path if path.starts_with("/sgdb/heroes/steam/620") => {
-            json(json!({"data": [{"url": format!("{address}/cdn/hero")}]}))
+            let picture = |name: &str| {
+                json!({"url": format!("{address}/cdn/{name}"),
+                    "thumb": format!("{address}/cdn/still"), "width": 1920, "height": 620})
+            };
+            let data = if path.ends_with("page=1") {
+                vec![picture("still")]
+            } else {
+                vec![picture("hero"), picture("garbage"), picture("still")]
+            };
+            json(json!({"total": 4, "limit": 3, "data": data}))
+        }
+        path if path.starts_with("/sgdb/search/autocomplete/Other") => {
+            json(json!({"data": [{"id": 5, "name": "Other"}]}))
+        }
+        path if path.starts_with("/sgdb/grids/game/5") => {
+            let url = format!("{address}/cdn/still");
+            json(json!({"data": [{"url": url, "thumb": url}]}))
         }
         path if path.starts_with("/steam/appdetails?appids=620&") => app("620", "game", "Valve"),
         path if path.starts_with("/steam/appdetails?appids=7&") => app("7", "tool", "Someone"),
@@ -979,6 +1000,165 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     wait("the preferences to close", || {
         ui.window.visible_dialog().is_none()
     });
+}
+
+/// Without the service: a file of the user, and back.
+fn own_background(ui: &Rc<MainWindow>, root: &Path) {
+    let closed = || ui.window.visible_dialog().is_none();
+    choose(ui, "alpha");
+    wait("the image", || {
+        ui.stage
+            .art()
+            .is_some_and(|art| art.tint.red() > art.tint.blue())
+    });
+    let item = ui.find("alpha").unwrap();
+    let dialog = ui.choose_background(&item);
+    assert_eq!(dialog.status.title(), "SteamGridDB Is Off");
+    assert!(!dialog.automatic.is_sensitive());
+    pump(400);
+    shot(ui, "background-off");
+    dialog.use_file(root.join("bad.png"));
+    pump(300);
+    assert!(!closed() && !root.join("art/alpha").exists());
+
+    let blue = root.join("blue.png");
+    picture([20, 40, 200], 1200, 400)
+        .save_to_png(&blue)
+        .unwrap();
+    dialog.use_file(blue);
+    wait("the dialog to close", closed);
+    assert_eq!(file(root, "alpha")["own_background"], true);
+    let is_blue = || {
+        ui.stage
+            .art()
+            .is_some_and(|art| art.tint.blue() > art.tint.red())
+    };
+    wait("the image that was chosen", is_blue);
+    // Split shows the cover first, but not over what the user chose
+    ui.set_layout(Layout::Split);
+    pump(500);
+    assert!(is_blue());
+    ui.set_layout(Layout::Stage);
+
+    let dialog = ui.choose_background(&item);
+    dialog.automatic.emit_clicked();
+    wait("the dialog to close", closed);
+    wait("the cover again", || !is_blue());
+    assert!(!root.join("art/alpha").exists());
+    assert!(file(root, "alpha").get("own_background").is_none());
+    let left = fs::read_dir(root.join("art")).unwrap().count();
+    assert_eq!(left, 0, "nothing is left of the image that was refused");
+}
+
+/// With the service: search, choose, and back.
+fn background(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
+    let closed = || ui.window.visible_dialog().is_none();
+    let art = root.join("art/steam_620");
+    choose(ui, "steam_620");
+    server.asked();
+    action(ui, "background", Some("steam_620"));
+    wait("the dialog", || !closed());
+    ui.window.visible_dialog().unwrap().force_close();
+    wait("the dialog to close", closed);
+
+    let dialog = ui.choose_background(&ui.find("steam_620").unwrap());
+    let count = || dialog.pictures.observe_children().n_items();
+    let loaded = || {
+        descendants::<gtk::Picture>(dialog.pictures.upcast_ref())
+            .iter()
+            .all(|picture| picture.paintable().is_some())
+    };
+    wait("the images", || count() == 3 && loaded());
+    pump(300);
+    shot(ui, "background");
+    assert!(dialog.more.is_visible());
+    dialog.more.emit_clicked();
+    wait("more images", || count() == 4);
+    assert!(!dialog.more.is_visible());
+    assert!(dialog.pictures.child_at_index(3).unwrap().has_focus());
+
+    // Another list starts at its top
+    ui.window.set_default_size(500, 420);
+    let place = dialog.scrolled.vadjustment();
+    wait("a list that scrolls", || {
+        place.upper() > place.page_size() + 50.0
+    });
+    place.set_value(50.0);
+    dialog.covers.set_active(true);
+    wait("no covers", || {
+        dialog.status.title() == "No Images Found" || count() == 1
+    });
+    dialog.backgrounds.set_active(true);
+    wait("the images", || count() == 3 && loaded());
+    pump(300);
+    assert_eq!(place.value(), 0.0);
+    ui.window.set_default_size(1170, 880);
+    pump(300);
+
+    // One that is damaged changes nothing
+    let before = fs::read(&art).unwrap();
+    let child = |index| dialog.pictures.child_at_index(index).unwrap();
+    child(1).activate();
+    pump(400);
+    assert!(!closed() && fs::read(&art).unwrap() == before);
+
+    // Another name and the other kind. Only what is asked is searched
+    server.asked();
+    dialog.search.set_text("Other");
+    dialog.covers.set_active(true);
+    wait("the covers of another game", || count() == 1 && loaded());
+    pump(800);
+    let searches = server.asked();
+    let searches = searches.iter().filter(|asked| asked.key.is_some()).count();
+    assert_eq!(searches, 2, "the name, and its covers, once");
+    dialog.search.set_text("Unknown");
+    wait("no images", || dialog.status.title() == "No Images Found");
+    dialog.backgrounds.set_active(true);
+    dialog.search.set_text("Portal 2");
+    wait("the images again", || count() == 3 && loaded());
+
+    // With a controller
+    ui.on_pad(Event::Connected(7, Family::Xbox));
+    let press = |button| {
+        ui.on_pad(Event::Button(7, button, true));
+        ui.on_pad(Event::Button(7, button, false));
+        pump(80);
+    };
+    dialog.backgrounds.grab_focus();
+    press(Button::DPadDown);
+    let in_pictures =
+        || focus(ui).is_some_and(|focus| focus.is::<gtk::FlowBoxChild>() && focus.is_visible());
+    assert!(in_pictures(), "{:?}", focus(ui));
+    while !child(2).has_focus() {
+        let before = focus(ui);
+        press(Button::DPadRight);
+        if focus(ui) == before {
+            press(Button::DPadDown);
+        }
+        assert!(focus(ui) != before, "the controller is stuck");
+    }
+    press(Button::South);
+    wait("the dialog to close", closed);
+    ui.on_pad(Event::Disconnected(7));
+    ui.leave_controller();
+    assert_eq!(fs::read(&art).unwrap(), STILL);
+    assert_eq!(file(root, "steam_620")["own_background"], true);
+
+    // Updating the covers does not replace it
+    let preferences = ui.preferences();
+    preferences.online.update.emit_clicked();
+    wait("the update", || preferences.online.update.is_visible());
+    preferences.dialog.force_close();
+    wait("the preferences to close", closed);
+    assert_eq!(fs::read(&art).unwrap(), STILL);
+
+    // Automatic downloads the first one again
+    let dialog = ui.choose_background(&ui.find("steam_620").unwrap());
+    dialog.automatic.emit_clicked();
+    wait("the automatic one", || {
+        fs::read(&art).is_ok_and(|image| image == HERO)
+    });
+    wait("the dialog to close", closed);
 }
 
 fn controller(ui: &Rc<MainWindow>, root: &Path) {

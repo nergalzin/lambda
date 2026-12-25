@@ -148,6 +148,7 @@ The ID is the name of its file in `games/`, without `.json`.
 - Type anywhere to search by name or developer. Enter goes to the results.
 - The tabs on top show the favorites, the collections and each source.
 - The image behind the game is the one Steam keeps in your computer, one from SteamGridDB, or the cover.
+  To choose it yourself, see [Backgrounds](#backgrounds).
 - Hidden games are in the menu, under "Show Hidden".
 
 | Keys | What they do |
@@ -162,6 +163,20 @@ The ID is the name of its file in `games/`, without `.json`.
 | Ctrl+Q | Quit |
 
 Removing a game only marks its file as removed (`"removed": true`); the file and the cover stay.
+
+## Backgrounds
+
+To change the image behind a game, right click its cover (or use the button with three dots) and open
+"Background…".
+
+- It shows the backgrounds of SteamGridDB for that game. "Covers" shows the tall images, which suit
+  the Split layout. Click one to use it.
+- If the game is not the right one, change the name on top.
+- "Choose a File…" uses an image of yours, also with SteamGridDB off. It is copied to the library.
+- "Use Automatic" goes back to the image Lambda finds by itself.
+
+The image you choose is used in the three layouts and is never replaced by a download. Searching needs
+[SteamGridDB](#online-services) turned on.
 
 ## Favorites and collections
 
@@ -226,7 +241,7 @@ uses the internet when you check for updates.
 |---|---|---|
 | ProtonDB | How well each game runs on Linux | The Steam ID of the game. For games of other launchers, their title goes to the Steam store to find it |
 | Steam | The developer of your Steam games. Apps that are not games are removed, with Undo | The Steam ID of the games |
-| SteamGridDB | Covers and backgrounds for the games you import, or for all with Update Covers | Your key, and the Steam ID or the title of the games |
+| SteamGridDB | Covers and backgrounds for the games you import, or for all with Update Covers, and the ones you search in Background… | Your key, and the Steam ID or the title of the games, or the name you search |
 
 To use SteamGridDB:
 
@@ -298,6 +313,7 @@ needs `flatpak install --user flathub org.flatpak.Builder`.
 | `src/ui/editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The dialogs |
 | `src/ui/controller.rs`, `hints.rs` | Moving with a controller, and the legend |
 | `src/ui/collections.rs` | Favorites and collections |
+| `src/ui/background.rs` | Choosing the image behind a game |
 | `src/ui/online.rs` | What the window does with the online services |
 | `examples/bench.rs` | Start time, memory and search time of a given library |
 | `examples/scan.rs` | Prints what an import would find, without changing anything |

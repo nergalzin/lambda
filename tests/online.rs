@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use lambda::animation;
 use lambda::artwork::{self, NewCover};
 use lambda::import::Image;
-use lambda::online::steamgriddb::{self, Request};
+use lambda::online::steamgriddb::{self, Kind, Request};
 use lambda::online::{Failure, steam};
 use serde_json::json;
 
@@ -123,6 +123,61 @@ fn covers_of_steamgriddb() {
     ));
     // Nothing is left of the ones that were not installed
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn pictures_to_choose_from() {
+    let server = Server::new(|path, key, address| {
+        if path.starts_with("/cdn/") {
+            return (200, STILL.into());
+        }
+        if key != Some("good") {
+            return (401, vec![]);
+        }
+        let picture = |name: &str| {
+            json!({"url": format!("{address}/cdn/{name}"), "thumb": format!("{address}/cdn/t"),
+                "width": 1920, "height": 620})
+        };
+        let (path, query) = path.split_once('?').unwrap_or((path, ""));
+        match path {
+            "/sgdb/heroes/steam/620" if query.ends_with("page=0") => ok(json!({
+                "total": 3, "limit": 2, "data": [picture("a"), {"url": 5}]})),
+            "/sgdb/heroes/steam/620" => ok(json!({"total": 3, "limit": 2, "data": [picture("c")]})),
+            "/sgdb/grids/steam/620" => ok(json!({"data": []})),
+            "/sgdb/search/autocomplete/Portal%202" => {
+                ok(json!({"data": [{"id": 9, "name": "Portal 2"}]}))
+            }
+            "/sgdb/grids/game/9" => ok(json!({"data": [picture("tall")]})),
+            _ => (404, vec![]),
+        }
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let services = server.services(folder.path());
+    let request = |key: &str| Request {
+        key: key.into(),
+        name: "Portal 2".into(),
+        steam_id: Some("620".into()),
+        animated: true,
+    };
+    let first = steamgriddb::pictures(&services, &request("good"), Kind::Background).unwrap();
+    // The one that can't be read is left out
+    assert_eq!((first.pictures.len(), first.has_more), (1, true));
+    let next =
+        steamgriddb::more_pictures(&services, "good", &first.game, Kind::Background, 1).unwrap();
+    assert!(next.pictures[0].url.ends_with("/cdn/c") && !next.has_more);
+    // Nothing for its id: by name
+    let covers = steamgriddb::pictures(&services, &request("good"), Kind::Cover).unwrap();
+    assert_eq!(covers.game, "game/9");
+    assert_eq!(
+        steamgriddb::pictures(&services, &request("bad"), Kind::Cover).err(),
+        Some(Failure::Denied)
+    );
+    server.asked();
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    steamgriddb::download(&covers.pictures[0].url, &mut file).unwrap();
+    assert!(server.asked().iter().all(|asked| asked.key.is_none()));
+    let small = lambda::art::thumbnail(file.path(), (31, 10)).unwrap();
+    assert_eq!((small.width(), small.height()), (31, 10));
 }
 
 #[test]

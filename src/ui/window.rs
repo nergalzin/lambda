@@ -352,6 +352,9 @@ impl MainWindow {
             on_game("collections", |this, item| {
                 this.choose_collections(item);
             }),
+            on_game("background", |this, item| {
+                this.choose_background(item);
+            }),
             on_game("open-client", Self::open_client),
             on_game("protondb", |this, item| {
                 if let Some(rating) = this.ratings.get(&item.game()) {

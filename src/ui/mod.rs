@@ -4,6 +4,7 @@ use gtk::{gdk, gio};
 
 use crate::update;
 
+pub mod background;
 pub mod collections;
 mod controller;
 mod current;

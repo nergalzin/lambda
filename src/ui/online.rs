@@ -310,6 +310,12 @@ impl MainWindow {
         None
     }
 
+    /// Download the background of one game again, after the user stopped using another.
+    pub(super) async fn find_background(self: &Rc<Self>, item: &GameItem) {
+        let game = item.game().clone();
+        self.make_art(item, &game, &CoverRun::default()).await;
+    }
+
     /// Download the wide image of a game that has none in this computer.
     async fn make_art(self: &Rc<Self>, item: &GameItem, game: &Game, run: &CoverRun) {
         let (online, import) = {
@@ -322,11 +328,12 @@ impl MainWindow {
         let (library, places) = (self.library.root().to_owned(), self.places.clone());
         let (services, request) = (self.services.clone(), request(&online, game));
         let game = game.clone();
+        let id = game.game_id.clone();
         let result = gio::spawn_blocking(move || {
             let has_one = art::downloaded(&library, &game.game_id).is_some()
                 || art::of_steam(&places, &import, &game, &["library_hero.jpg"]).is_some();
             if has_one {
-                return Ok(false);
+                return Ok(None);
             }
             let failed = |error: std::io::Error| Failure::Later(error.to_string());
             let mut file = art::temporary(&library).map_err(failed)?;
@@ -334,16 +341,22 @@ impl MainWindow {
             if art::load(file.path()).is_none() {
                 return Err(Failure::NotFound);
             }
-            art::install(&library, &game.game_id, file.into_temp_path()).map_err(failed)?;
-            Ok(true)
+            Ok(Some(file.into_temp_path()))
         })
         .await;
         match result {
-            Ok(Ok(true)) => {
+            Ok(Ok(Some(file))) => {
                 run.failures.set(0);
-                self.image_changed(item);
+                // The user may have chosen one meanwhile
+                if art::downloaded(self.library.root(), &id).is_some() {
+                    return;
+                }
+                match art::install(self.library.root(), &id, file) {
+                    Ok(()) => self.image_changed(item),
+                    Err(error) => eprintln!("Couldn't save the background of {id}: {error}"),
+                }
             }
-            Ok(Ok(false) | Err(Failure::NotFound)) => {}
+            Ok(Ok(None) | Err(Failure::NotFound)) => {}
             Ok(Err(failure)) => run.failed(failure),
             Err(_) => {}
         }
@@ -359,7 +372,7 @@ impl CoverRun {
     }
 }
 
-fn request(online: &OnlineSettings, game: &Game) -> steamgriddb::Request {
+pub(super) fn request(online: &OnlineSettings, game: &Game) -> steamgriddb::Request {
     steamgriddb::Request {
         key: online.sgdb_key.clone(),
         name: game.name.clone(),
