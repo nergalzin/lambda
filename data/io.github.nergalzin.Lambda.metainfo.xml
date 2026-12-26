@@ -25,6 +25,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-26">
+      <description>
+        <p>Read the reports of ProtonDB, and use what worked for others.</p>
+        <ul>
+          <li>Click the rating of a game to read its reports without leaving Lambda. ProtonDB has to be on in Preferences, under Online</li>
+          <li>The launch options that worked for more people are on top. Apply… gives them to a game of Steam, with Undo, while Steam is closed</li>
+          <li>Launch options that run commands, unknown programs or files have a warning, and can only be copied</li>
+          <li>Launch Options Guide, in the main menu, explains what each one does and which are not needed anymore</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-25">
       <description>
         <p>Choose the cover of each game.</p>

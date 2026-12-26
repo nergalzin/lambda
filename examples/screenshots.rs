@@ -7,6 +7,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use adw::prelude::*;
+use common::server::Server;
 use common::{pump, wait};
 use gilrs::Button;
 use gtk::graphene;
@@ -17,6 +18,7 @@ use lambda::online::Services;
 use lambda::settings::{Layout, Settings};
 use lambda::ui::tabs::Shown;
 use lambda::ui::window::MainWindow;
+use serde_json::json;
 
 fn main() {
     let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
@@ -32,6 +34,13 @@ fn main() {
     (settings.width, settings.height) = (1440, 900);
     settings.online.protondb = true;
     // Nothing of the computer is read, and nothing is asked to the internet
+    let server = Server::new(|path, _, _| {
+        if path.starts_with("/reports/") {
+            (200, reports(path).to_string().into_bytes())
+        } else {
+            (404, vec![])
+        }
+    });
     let home = root.join("home");
     let places = Places {
         data: home.join(".local/share"),
@@ -45,7 +54,7 @@ fn main() {
     let services = Services {
         steam: nowhere.clone(),
         protondb: nowhere.clone(),
-        protondb_reports: nowhere.clone(),
+        protondb_reports: format!("{}/reports", server.address),
         sgdb: nowhere.clone(),
         releases: nowhere.clone(),
         downloads: nowhere,
@@ -98,6 +107,17 @@ fn main() {
         ui.window.visible_dialog().is_none()
     });
 
+    act("win.protondb", Some("steam_9000003"));
+    pump(1500);
+    shot("reports");
+    act("win.protondb-back", None);
+    let guide = ui.show_guide();
+    shot("guide");
+    guide.dialog.force_close();
+    wait("the guide to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+
     let preferences = ui.preferences();
     preferences
         .dialog
@@ -119,6 +139,31 @@ fn main() {
     ui.on_pad(Event::Connected(1, Family::Playstation));
     press(1, Button::DPadRight);
     shot("collection");
+}
+
+/// Made up, as the games.
+fn reports(path: &str) -> serde_json::Value {
+    let id = path
+        .trim_start_matches("/reports/")
+        .trim_end_matches(".json");
+    json!({
+        "app_id": id, "title": "", "total": 48, "works": 45,
+        "launch_options": [
+            {"text": "gamemoderun mangohud %command%", "problems": [], "reports": 14, "works": 14},
+            {"text": "PROTON_ENABLE_WAYLAND=1 %command%", "problems": [], "reports": 6, "works": 5}
+        ],
+        "reports": [
+            {"time": 1_795_000_000, "works": true, "variant": "ge", "proton": "GE-Proton11-9",
+                "launch_options": "gamemoderun mangohud %command%", "device": "steam_deck",
+                "summary": "Perfect from the first minute",
+                "notes": "The controller worked without changing anything, and the text is easy to read.",
+                "os": "SteamOS", "cpu": "AMD Custom APU 0405", "ram": "15 GB"},
+            {"time": 1_792_000_000, "works": true, "variant": "experimental",
+                "summary": "Good, after a small change",
+                "faults": {"audio": "It crackled until I changed the output in the game"},
+                "os": "Fedora Linux", "cpu": "AMD Ryzen 5 5600", "gpu": "AMD Radeon RX 6600", "ram": "16 GB"}
+        ]
+    })
 }
 
 fn picture(ui: &MainWindow, file: &Path) {

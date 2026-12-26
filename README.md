@@ -41,6 +41,8 @@ for them.
 | **A collection**, with the PlayStation symbols | **Collections.** A game can be in many |
 | ![The import preferences](docs/screenshots/import.png) | ![The online preferences](docs/screenshots/online.png) |
 | **Import** from ten sources, each with its switch | **Online services**, off until you turn them on |
+| ![The reports of ProtonDB about a game, with the launch options that worked](docs/screenshots/reports.png) | ![The guide of launch options](docs/screenshots/guide.png) |
+| **Reports of ProtonDB**, with launch options to apply | **A guide** of what each launch option does |
 
 ## Install
 
