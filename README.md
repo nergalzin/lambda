@@ -247,6 +247,7 @@ uses the internet when you check for updates.
 With ProtonDB on, click the rating beside the name of a game to read what other people say about it,
 without leaving Lambda. On top are the launch options that worked for more people.
 
+- The **i** button explains each part: what it does, when it helps, and if it is not needed anymore.
 - **Copy** works for every game.
 - **View on ProtonDB** opens the page of the game in your browser.
 - **Apply…** is for the games of Steam. It shows what the game has now and what it would have, which you
@@ -255,6 +256,8 @@ without leaving Lambda. On top are the launch options that worked for more peopl
   launch options and open the properties of the game.
 - Anyone can write a report. Launch options that run commands, start unknown programs or load files have
   a warning and no Apply button.
+
+The **Launch Options Guide**, in the main menu, explains the ones that are used the most, with a search.
 
 Applying changes only that line in `localconfig.vdf`, in the folder of Steam, and leaves a copy of the
 file as it was beside it, named `localconfig.vdf.lambda-backup`. With the Flatpak of Lambda and the one of
@@ -340,6 +343,7 @@ them. What you write there is what the app shows.
 | `src/ui/controller.rs`, `hints.rs` | Moving with a controller, and the legend |
 | `src/ui/collections.rs` | Favorites and collections |
 | `src/ui/protondb_page.rs` | The reports of ProtonDB |
+| `src/explain.rs`, `src/ui/guide.rs` | What each launch option does, and the guide |
 | `src/launch_options.rs`, `src/ui/launch_options.rs` | Changing the launch options of a game of Steam |
 | `src/ui/images.rs` | Choosing the cover of a game and the image behind it |
 | `src/ui/online.rs` | What the window does with the online services |

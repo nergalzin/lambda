@@ -18,6 +18,7 @@ const PAGE: usize = 25;
 const BEST: usize = 5;
 
 type Apply = Box<dyn Fn(&GameItem, &str)>;
+type Explain = Box<dyn Fn(&str)>;
 
 pub struct ProtonDbPage {
     pub widget: adw::ToolbarView,
@@ -41,6 +42,7 @@ pub struct ProtonDbPage {
     count: Cell<usize>,
     generation: Cell<u64>,
     apply: OnceCell<Apply>,
+    explain: OnceCell<Explain>,
 }
 
 impl ProtonDbPage {
@@ -139,6 +141,7 @@ impl ProtonDbPage {
             count: Cell::default(),
             generation: Cell::default(),
             apply: OnceCell::new(),
+            explain: OnceCell::new(),
         });
         // The name goes to the bar when it is not seen anymore
         this.scrolled
@@ -171,6 +174,10 @@ impl ProtonDbPage {
     /// What to do with launch options the user wants in the game.
     pub fn connect_apply(&self, apply: impl Fn(&GameItem, &str) + 'static) {
         let _ = self.apply.set(Box::new(apply));
+    }
+
+    pub fn connect_explain(&self, explain: impl Fn(&str) + 'static) {
+        let _ = self.explain.set(Box::new(explain));
     }
 
     fn sync_title(&self) {
@@ -292,6 +299,24 @@ impl ProtonDbPage {
         whole.insert(pango::AttrInt::new_insert_hyphens(false));
         shown.set_attributes(Some(&whole));
         line.append(&shown);
+        let help = gtk::Button::builder()
+            .icon_name("help-about-symbolic")
+            .tooltip_text("What These Do")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        help.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[strong]
+            text,
+            move |_| {
+                if let Some(explain) = this.explain.get() {
+                    explain(&text);
+                }
+            }
+        ));
+        line.append(&help);
         let copy = gtk::Button::builder()
             .icon_name("edit-copy-symbolic")
             .tooltip_text("Copy")

@@ -246,6 +246,13 @@ impl MainWindow {
                 this.ask_launch_options(item, options);
             }
         ));
+        self.protondb_page.connect_explain(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |line| {
+                this.explain(line);
+            }
+        ));
         self.top.tabs.connect_selected(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -412,6 +419,9 @@ impl MainWindow {
                     this.back_to_library();
                 }
                 this.set_searching(!this.top.is_searching());
+            }),
+            simple("guide", |this| {
+                this.show_guide();
             }),
             simple("focus-games", |this| this.focus_games_if_lost()),
             simple("protondb-back", |this| this.back_to_library()),
@@ -1122,6 +1132,7 @@ pub(super) fn main_menu() -> gio::Menu {
     library.append(Some("Show Hidden"), Some("win.show-hidden"));
     let app = gio::Menu::new();
     app.append(Some("Preferences"), Some("win.preferences"));
+    app.append(Some("Launch Options Guide"), Some("win.guide"));
     app.append(Some("Check for Updates"), Some("win.check-updates"));
     app.append(Some("About Lambda"), Some("win.about"));
 

@@ -9,6 +9,7 @@ mod controller;
 mod current;
 pub mod editor;
 pub mod games;
+pub mod guide;
 pub mod hero;
 pub mod hints;
 pub mod images;

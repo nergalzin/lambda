@@ -1065,6 +1065,46 @@ fn reports(ui: &Rc<MainWindow>, steam: &Path) {
     assert_eq!(count("Works") + count("Does Not Work"), 32);
     assert!(!ui.protondb_page.more.is_visible());
 
+    // What they do, for one line and for all
+    let explained = ui.explain("DXVK_FRAME_RATE=60 PROTON_FSR4_UPGRADE=1 gamescope -W 1920 -H 1080 -f -- mangohud %command% -strange");
+    pump(400);
+    shot(ui, "guide-line");
+    explained.force_close();
+    wait("the explanation to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+    action(ui, "guide", None);
+    wait("the guide", || ui.window.visible_dialog().is_some());
+    pump(500);
+    shot(ui, "guide");
+    ui.window.visible_dialog().unwrap().force_close();
+    wait("the guide to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+    let guide = ui.show_guide();
+    let rows = || {
+        let mut rows = Vec::new();
+        for_each_widget(guide.dialog.upcast_ref(), &mut |widget| {
+            if let Some(row) = widget.downcast_ref::<adw::ActionRow>()
+                && row.is_mapped()
+            {
+                rows.push(row.title().to_string());
+            }
+        });
+        rows
+    };
+    wait("all of them", || rows().len() > 80);
+    guide.search.set_text("CRACKLES sound");
+    wait("the search", || rows() == ["PULSE_LATENCY_MSEC"]);
+    pump(300);
+    shot(ui, "guide-search");
+    guide.search.set_text("nothing like this");
+    wait("no results", || rows().is_empty());
+    guide.dialog.force_close();
+    wait("the guide to close", || {
+        ui.window.visible_dialog().is_none()
+    });
+
     // Nothing is written while Steam is open
     let new = "PROTON_USE_WINED3D=1 %command%";
     let item = ui.find("steam_620").unwrap();

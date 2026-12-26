@@ -9,6 +9,7 @@ pub mod artwork;
 pub mod covers;
 pub mod dates;
 pub mod emulators;
+pub mod explain;
 pub mod fonts;
 pub mod game;
 pub mod gamepad;
