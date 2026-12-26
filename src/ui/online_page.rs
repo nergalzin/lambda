@@ -40,9 +40,9 @@ impl OnlinePage {
                 .build()
         };
         let protondb = switch(
-            "ProtonDB Ratings",
+            "ProtonDB",
             "Shows how well games run on Linux. Sends the Steam ID or the title of your games to \
-             Steam and ProtonDB",
+             Steam and ProtonDB, and to GitHub when you open the reports of one",
         );
         let steam = switch(
             "Steam Game Data",

@@ -45,6 +45,7 @@ fn main() {
     let services = Services {
         steam: nowhere.clone(),
         protondb: nowhere.clone(),
+        protondb_reports: nowhere.clone(),
         sgdb: nowhere.clone(),
         releases: nowhere.clone(),
         downloads: nowhere,

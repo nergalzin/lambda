@@ -10,6 +10,7 @@ use gtk::prelude::*;
 use lambda::animation;
 use lambda::artwork::{self, NewCover};
 use lambda::import::Image;
+use lambda::online::protondb_reports;
 use lambda::online::steamgriddb::{self, Kind, Request};
 use lambda::online::{Failure, steam};
 use serde_json::json;
@@ -19,6 +20,60 @@ const STILL: &[u8] = include_bytes!("data/still.webp");
 
 fn ok(value: serde_json::Value) -> (u16, Vec<u8>) {
     (200, value.to_string().into_bytes())
+}
+
+#[test]
+fn reports_of_protondb() {
+    let server = Server::new(|path, _, _| match path {
+        "/reports/620.json" => ok(json!({
+            "app_id": "620", "title": "Portal 2", "total": 300, "works": 200,
+            "launch_options": [
+                {"text": "-dx11", "problems": [], "reports": 2, "works": 1, "new_key": 1},
+                {"text": "A=1", "problems": ["no_command"], "reports": 1, "works": 1},
+                {"text": "A=1 -b", "problems": ["no_command"], "reports": 1, "works": 1},
+                {"text": "evil", "problems": ["shell"], "reports": 1, "works": 1},
+                {"text": "nobody checked it", "reports": 1, "works": 1}
+            ],
+            "reports": [
+                {"time": 5, "works": true, "faults": {"audio": ""}},
+                "malformed", {"time": "x"}, {"time": 4, "works": false}
+            ]
+        })),
+        "/reports/7.json" => ok(json!({"app_id": "8", "total": 1, "works": 1})),
+        _ => (404, vec![]),
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let services = server.services(folder.path());
+    let game = protondb_reports::fetch(&services, "620").unwrap();
+    assert_eq!((game.total, game.works), (300, 200));
+    let times: Vec<_> = game.reports.iter().map(|report| report.time).collect();
+    assert_eq!(times, [5, 4], "a bad report costs only itself");
+    let ready: Vec<_> = game.launch_options.iter().map(|o| o.ready()).collect();
+    assert_eq!(
+        ready,
+        [
+            Some("-dx11".into()),
+            Some("A=1 %command%".into()),
+            None,
+            None
+        ]
+    );
+    assert!(
+        game.launch_options[3]
+            .warning()
+            .unwrap()
+            .contains("commands")
+    );
+    for id in ["621", "x", "../620", ""] {
+        assert_eq!(
+            protondb_reports::fetch(&services, id),
+            Err(Failure::NotFound)
+        );
+    }
+    assert!(matches!(
+        protondb_reports::fetch(&services, "7"),
+        Err(Failure::Later(_))
+    ));
 }
 
 #[test]

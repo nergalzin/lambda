@@ -64,6 +64,7 @@ impl Server {
         Services {
             steam: format!("{}/steam", self.address),
             protondb: format!("{}/protondb", self.address),
+            protondb_reports: format!("{}/reports", self.address),
             sgdb: format!("{}/sgdb", self.address),
             releases: format!("{}/releases/latest", self.address),
             downloads: format!("{}/files/", self.address),

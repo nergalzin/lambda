@@ -2,6 +2,7 @@
 //! outside of this folder uses the network.
 
 pub mod protondb;
+pub mod protondb_reports;
 pub mod releases;
 pub mod steam;
 pub mod steamgriddb;
@@ -47,6 +48,7 @@ impl OnlineSettings {
 pub struct Services {
     pub steam: String,
     pub protondb: String,
+    pub protondb_reports: String,
     pub sgdb: String,
     /// The last version of Lambda
     pub releases: String,
@@ -61,6 +63,7 @@ impl Services {
         Self {
             steam: "https://store.steampowered.com/api".into(),
             protondb: "https://www.protondb.com/api/v1/reports/summaries".into(),
+            protondb_reports: "https://nergalzin.github.io/lambda-api-proton/v1/apps".into(),
             sgdb: "https://www.steamgriddb.com/api/v2".into(),
             releases: "https://api.github.com/repos/nergalzin/lambda/releases/latest".into(),
             downloads: "https://github.com/nergalzin/lambda/releases/download/".into(),

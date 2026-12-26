@@ -13,7 +13,7 @@ use crate::game::Game;
 use crate::import::{self, Places, Plan, Scan, Source};
 use crate::library::Library;
 use crate::online::Services;
-use crate::online::protondb::Ratings;
+use crate::online::protondb::{Rating, Ratings};
 use crate::online::steamgriddb::Kind;
 use crate::platform::{badge, client_command};
 use crate::playtime;
@@ -28,11 +28,12 @@ use crate::ui::import_page::ImportPage;
 use crate::ui::item::GameItem;
 use crate::ui::online::CoverJob;
 use crate::ui::preferences::Preferences;
+use crate::ui::protondb_page::ProtonDbPage;
 use crate::ui::stage::Stage;
 use crate::ui::tabs::Shown;
 use crate::ui::top::Top;
 use crate::update::{Install, VERSION};
-use crate::{APP_ID, launch};
+use crate::{APP_ID, launch, launch_options};
 
 /// Something Ctrl+Z or the button of a toast can take back.
 pub(super) enum Undo {
@@ -47,11 +48,18 @@ pub(super) enum Undo {
         back: HashSet<String>,
         gone: Vec<Game>,
     },
+    /// The Steam ID of a game, and what it had
+    LaunchOptions(String, Option<String>),
 }
 
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
     pub stage: Stage,
+    /// The library, and the reports of ProtonDB
+    pub pages: gtk::Stack,
+    pub protondb_page: Rc<ProtonDbPage>,
+    /// The tests have their own
+    pub is_steam_running: Cell<fn() -> bool>,
     pub top: Top,
     pub hero: Rc<Hero>,
     pub games: Rc<Games>,
@@ -145,9 +153,19 @@ impl MainWindow {
         let hero = Hero::new(&ratings);
         let stage = Stage::new(&top.widget, &hero, &games, &empty, settings.layout);
 
+        let protondb_page = ProtonDbPage::new(services.clone());
+        let pages = gtk::Stack::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .build();
+        pages.add_named(&stage, Some("library"));
+        pages.add_named(&protondb_page.widget, Some("protondb"));
+        pages.set_visible_child_name("library");
+
         let toasts = adw::ToastOverlay::new();
         toasts.set_vexpand(true);
-        toasts.set_child(Some(&stage));
+        toasts.set_child(Some(&pages));
         let hint_bar = HintBar::new();
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -169,6 +187,9 @@ impl MainWindow {
         let this = Rc::new(Self {
             window,
             stage,
+            pages,
+            protondb_page,
+            is_steam_running: Cell::new(launch_options::is_steam_running),
             top,
             hero,
             games,
@@ -218,6 +239,13 @@ impl MainWindow {
     }
 
     fn connect(self: &Rc<Self>) {
+        self.protondb_page.connect_apply(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |item, options| {
+                this.ask_launch_options(item, options);
+            }
+        ));
         self.top.tabs.connect_selected(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -362,11 +390,7 @@ impl MainWindow {
             on_game("open-client", Self::open_client),
             on_game("protondb", |this, item| {
                 if let Some(rating) = this.ratings.get(&item.game()) {
-                    gtk::UriLauncher::new(&rating.url()).launch(
-                        Some(&this.window),
-                        gio::Cancellable::NONE,
-                        |_| {},
-                    );
+                    this.show_protondb(item, &rating);
                 }
             }),
             simple("add", |this| {
@@ -384,9 +408,13 @@ impl MainWindow {
                 }
             }),
             simple("search", |this| {
+                if this.in_reports() {
+                    this.back_to_library();
+                }
                 this.set_searching(!this.top.is_searching());
             }),
             simple("focus-games", |this| this.focus_games_if_lost()),
+            simple("protondb-back", |this| this.back_to_library()),
             simple("show-hidden", Self::show_hidden),
             simple("check-updates", |this| this.check_updates(false)),
             simple("preferences", |this| {
@@ -609,6 +637,9 @@ impl MainWindow {
                 self.take_out(&back, true);
                 self.put_back(gone);
             }
+            Undo::LaunchOptions(id, before) => {
+                self.write_launch_options(&id, before.as_deref());
+            }
         }
     }
 
@@ -776,6 +807,19 @@ impl MainWindow {
 
     fn edit(self: &Rc<Self>, item: &GameItem) {
         self.editor(item);
+    }
+
+    fn show_protondb(self: &Rc<Self>, item: &GameItem, rating: &Rating) {
+        self.protondb_page.load(item, rating);
+        self.pages.set_visible_child_name("protondb");
+        self.protondb_page.grab_focus();
+        self.update_hints();
+    }
+
+    pub(super) fn back_to_library(self: &Rc<Self>) {
+        self.pages.set_visible_child_name("library");
+        self.games.grab_focus();
+        self.update_hints();
     }
 
     pub fn editor(self: &Rc<Self>, item: &GameItem) -> Rc<Editor> {

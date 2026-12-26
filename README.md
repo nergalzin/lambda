@@ -221,7 +221,7 @@ Lambda ignores the controller while another window is in front, so it does nothi
 ## Import games
 
 Use the + button, then Import. Lambda reads Steam, Lutris, Faugus, Heroic, Bottles, itch, Legendary,
-RetroArch, Flatpak games and the desktop entries of the system. It never changes their files.
+RetroArch, Flatpak games and the desktop entries of the system. Importing never changes their files.
 Launchers, tools, emulators and runtimes like Proton are left out.
 
 In Preferences, under Import, you can turn each source off, choose where its library is, and import
@@ -238,9 +238,32 @@ uses the internet when you check for updates.
 
 | Service | What it gives | What it is sent |
 |---|---|---|
-| ProtonDB | How well each game runs on Linux | The Steam ID of the game. For games of other launchers, their title goes to the Steam store to find it |
+| ProtonDB | How well each game runs on Linux, and the [reports](#reports-of-protondb) about it | The Steam ID of the game, to ProtonDB, and to GitHub when you open its reports. For games of other launchers, their title goes to the Steam store to find it |
 | Steam | The developer of your Steam games. Apps that are not games are removed, with Undo | The Steam ID of the games |
 | SteamGridDB | Covers and backgrounds for the games you import, or for all with Update Covers, and the ones you search in Cover… and Background… | Your key, and the Steam ID or the title of the games, or the name you search |
+
+### Reports of ProtonDB
+
+With ProtonDB on, click the rating beside the name of a game to read what other people say about it,
+without leaving Lambda. On top are the launch options that worked for more people.
+
+- **Copy** works for every game.
+- **View on ProtonDB** opens the page of the game in your browser.
+- **Apply…** is for the games of Steam. It shows what the game has now and what it would have, which you
+  can change before you accept, and Undo brings the old ones back.
+- Steam has to be closed, because it would undo the change. While it is open, Lambda offers to copy the
+  launch options and open the properties of the game.
+- Anyone can write a report. Launch options that run commands, start unknown programs or load files have
+  a warning and no Apply button.
+
+Applying changes only that line in `localconfig.vdf`, in the folder of Steam, and leaves a copy of the
+file as it was beside it, named `localconfig.vdf.lambda-backup`. With the Flatpak of Lambda and the one of
+Steam together, that folder can only be read: use Copy.
+
+The reports come from [lambda-api-proton](https://github.com/nergalzin/lambda-api-proton), which publishes
+the monthly export of ProtonDB, so the last ones may be missing. They are asked for only when you open
+them. They contain information from [ProtonDB](https://www.protondb.com), made available under the
+[Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
 
 To use SteamGridDB:
 
@@ -316,6 +339,8 @@ them. What you write there is what the app shows.
 | `src/ui/editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The dialogs |
 | `src/ui/controller.rs`, `hints.rs` | Moving with a controller, and the legend |
 | `src/ui/collections.rs` | Favorites and collections |
+| `src/ui/protondb_page.rs` | The reports of ProtonDB |
+| `src/launch_options.rs`, `src/ui/launch_options.rs` | Changing the launch options of a game of Steam |
 | `src/ui/images.rs` | Choosing the cover of a game and the image behind it |
 | `src/ui/online.rs` | What the window does with the online services |
 | `examples/bench.rs` | Start time, memory and search time of a given library |

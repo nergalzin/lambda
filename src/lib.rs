@@ -15,6 +15,7 @@ pub mod gamepad;
 pub mod host;
 pub mod import;
 pub mod launch;
+pub mod launch_options;
 pub mod library;
 pub mod online;
 pub mod platform;

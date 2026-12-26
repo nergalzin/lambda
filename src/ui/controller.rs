@@ -139,7 +139,7 @@ impl MainWindow {
                 }
             }
             // The rest is about the pages, not about what is open over them
-            _ if !self.in_a_page() => {}
+            _ if !self.in_a_page() || self.in_reports() => {}
             Action::Search => self.set_searching(!self.top.is_searching()),
             Action::PreviousSource => self.step_source(-1),
             Action::NextSource => self.step_source(1),
@@ -196,6 +196,10 @@ impl MainWindow {
         }
         if let Some(dialog) = self.window.visible_dialog() {
             dialog.child_focus(direction);
+            return;
+        }
+        if self.in_reports() {
+            self.protondb_page.move_focus(direction);
             return;
         }
         if self.in_games() {
@@ -333,6 +337,8 @@ impl MainWindow {
             if !preferences.is_some_and(|preferences| preferences.pop_subpage()) {
                 dialog.close();
             }
+        } else if self.in_reports() {
+            self.back_to_library();
         } else if self.top.is_searching() {
             self.set_searching(false);
         } else if self.top.tabs.selected() == Shown::Hidden {
@@ -518,6 +524,9 @@ impl MainWindow {
         }
         if self.window.visible_dialog().is_some() {
             return Context::Dialog;
+        }
+        if self.in_reports() {
+            return Context::Reports;
         }
         let on_game = self.in_games();
         if self.top.is_searching() {

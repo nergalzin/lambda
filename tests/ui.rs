@@ -858,6 +858,29 @@ fn web(path: &str, key: Option<&str>, address: &str) -> (u16, Vec<u8>) {
         }
         "/protondb/1.json" => json(json!({"tier": "gold", "total": 12})),
         "/protondb/620.json" => json(json!({"tier": "platinum", "total": 1})),
+        "/reports/620.json" => {
+            let mut reports = vec![
+                json!({"time": 1_790_000_000, "works": true, "variant": "ge", "proton": "GE-Proton11-1",
+                    "launch_options": "PROTON_USE_WINED3D=1 %command%", "device": "steam_deck",
+                    "summary": "Runs very well", "notes": "The menus are slow the first time.",
+                    "faults": {"audio": "It crackles in the first level", "input": ""},
+                    "os": "SteamOS", "cpu": "AMD Custom APU 0405", "ram": "15 GB",
+                    "gpu": "AMD Custom GPU 0405 (vangogh, LLVM 19)", "tweaks": ["configChange"]}),
+                json!({"time": 1_780_000_000, "works": false, "variant": "official", "proton": "9.0-4",
+                    "launch_options": "eval $(something) %command%", "os": "Arch Linux",
+                    "notes": "It closes after the logo.", "faults": {"stability": ""}}),
+            ];
+            reports.extend((0..30).map(|n| json!({"time": 1_700_000_000 - n, "works": true})));
+            json(json!({
+                "app_id": "620", "title": "Portal 2", "total": 32, "works": 31, "reports": reports,
+                "launch_options": [
+                    {"text": "PROTON_USE_WINED3D=1 %command%", "problems": [], "reports": 9, "works": 8},
+                    {"text": "gamemoderun mangohud %command%", "problems": [], "reports": 1, "works": 1},
+                    {"text": "eval $(something) %command%", "problems": ["shell", "unknown_program"],
+                        "reports": 1, "works": 1}
+                ]
+            }))
+        }
         _ => (404, vec![]),
     }
 }
@@ -962,6 +985,7 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     wait("the rating found by title", || {
         rating("faugus_Hades").is_some_and(|text| text.contains("Gold"))
     });
+    reports(ui, &steam);
     assert_eq!(rating("alpha"), None);
     assert!(root.join("art/steam_620").exists(), "its wide image");
 
@@ -1001,6 +1025,161 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     wait("the preferences to close", || {
         ui.window.visible_dialog().is_none()
     });
+}
+
+fn reports(ui: &Rc<MainWindow>, steam: &Path) {
+    let widget = || ui.protondb_page.widget.clone().upcast::<gtk::Widget>();
+    let is_open = || ui.pages.visible_child_name().as_deref() == Some("protondb");
+    let labels = || {
+        let mut labels = Vec::new();
+        for_each_widget(&widget(), &mut |widget| {
+            if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                labels.push(label.text().to_string());
+            }
+        });
+        labels
+    };
+    let count = |text: &str| labels().iter().filter(|label| *label == text).count();
+    choose(ui, "steam_620");
+    action(ui, "protondb", Some("steam_620"));
+    wait("the reports", || is_open() && count("Works") > 0);
+    pump(400);
+    shot(ui, "reports");
+    assert_eq!(count("Portal 2"), 1, "not in the bar too");
+    assert_eq!(count("PLATINUM"), 1);
+    assert_eq!(
+        ui.protondb_page.site.uri(),
+        "https://www.protondb.com/app/620"
+    );
+    assert_eq!(
+        count("Works") + count("Does Not Work"),
+        25,
+        "not all at once"
+    );
+    assert_eq!(count("Apply…"), 3, "not the one with a problem");
+    assert_eq!(
+        count("It runs commands in your computer: read it before you use it"),
+        1
+    );
+    ui.protondb_page.more.emit_clicked();
+    assert_eq!(count("Works") + count("Does Not Work"), 32);
+    assert!(!ui.protondb_page.more.is_visible());
+
+    // Nothing is written while Steam is open
+    let new = "PROTON_USE_WINED3D=1 %command%";
+    let item = ui.find("steam_620").unwrap();
+    let account = steam.join("userdata/5/config");
+    let file = account.join("localconfig.vdf");
+    let names = [
+        "UserLocalConfigStore",
+        "Software",
+        "Valve",
+        "Steam",
+        "apps",
+        "620",
+    ];
+    let old = format!(
+        "{}\"LaunchOptions\"\t\t\"mangohud %command%\"\n{}",
+        names.map(|name| format!("\"{name}\"\n{{\n")).concat(),
+        "}\n".repeat(names.len())
+    );
+    fs::create_dir_all(&account).unwrap();
+    fs::write(&file, &old).unwrap();
+    let closed = || ui.window.visible_dialog().is_none();
+    ui.is_steam_running.set(|| true);
+    assert!(ui.ask_launch_options(&item, new).is_none());
+    pump(400);
+    shot(ui, "reports-steam-open");
+    ui.window.visible_dialog().unwrap().force_close();
+    wait("the dialog to close", closed);
+
+    // What the game has is shown first, and can come back
+    ui.is_steam_running.set(|| false);
+    let (dialog, _) = ui.ask_launch_options(&item, new).unwrap();
+    pump(400);
+    shot(ui, "reports-apply");
+    dialog.emit_by_name::<()>("response", &[&"cancel"]);
+    dialog.force_close();
+    wait("the dialog to close", closed);
+    assert_eq!(fs::read_to_string(&file).unwrap(), old);
+    let (dialog, entry) = ui.ask_launch_options(&item, new).unwrap();
+    entry.set_text("A=1 mangohud %command%");
+    dialog.emit_by_name::<()>("response", &[&"apply"]);
+    dialog.force_close();
+    wait("the dialog to close", closed);
+    let options = || lambda::launch_options::read(steam, "620").unwrap();
+    assert_eq!(options().as_deref(), Some("A=1 mangohud %command%"));
+    action(ui, "undo", None);
+    assert_eq!(options().as_deref(), Some("mangohud %command%"));
+    fs::remove_dir_all(steam.join("userdata")).unwrap();
+
+    // With a controller, from card to card
+    let press = |button| {
+        ui.on_pad(Event::Button(9, button, true));
+        ui.on_pad(Event::Button(9, button, false));
+        pump(60);
+    };
+    ui.on_pad(Event::Connected(9, Family::Xbox));
+    ui.protondb_page.grab_focus();
+    let is_card = || focus(ui).is_some_and(|focus| focus.has_css_class("report"));
+    for _ in 0..4 {
+        press(Button::DPadDown);
+        if is_card() {
+            break;
+        }
+    }
+    assert!(is_card(), "after the link and the two launch options");
+    let on = |text: &str| {
+        let focus = focus(ui).and_downcast::<gtk::Button>();
+        focus.is_some_and(|button| {
+            button.label().as_deref() == Some(text)
+                || button.tooltip_text().as_deref() == Some(text)
+        })
+    };
+    press(Button::DPadDown);
+    assert!(on("Apply…"));
+    press(Button::DPadLeft);
+    assert!(on("Copy"));
+    press(Button::DPadDown);
+    assert!(is_card(), "the next one");
+    pump(300);
+    shot(ui, "reports-controller");
+    assert_eq!(count("Portal 2"), 2, "it is in the bar now");
+    assert_eq!(ui.hint_bar.text(), ["A Select", "B Back"]);
+    press(Button::East);
+    assert!(!is_open() && in_games(ui));
+    ui.on_pad(Event::Disconnected(9));
+    action(ui, "protondb", Some("steam_620"));
+
+    // Search is about the library
+    action(ui, "search", None);
+    assert!(!is_open());
+    action(ui, "search", None);
+    action(ui, "protondb", Some("steam_620"));
+    wait("the reports again", is_open);
+    ui.window.set_default_size(420, 700);
+    pump(500);
+    shot(ui, "reports-narrow");
+    ui.window.set_default_size(1170, 795);
+    pump(300);
+    // A game of another launcher, without reports
+    action(ui, "protondb-back", None);
+    choose(ui, "faugus_Hades");
+    action(ui, "protondb", Some("faugus_Hades"));
+    wait("the explanation", || count("No Reports Yet") == 1);
+    pump(300);
+    shot(ui, "reports-none");
+    action(ui, "protondb-back", None);
+    assert!(!is_open());
+}
+
+fn for_each_widget(root: &gtk::Widget, run: &mut dyn FnMut(&gtk::Widget)) {
+    run(root);
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        for_each_widget(&widget, run);
+        child = widget.next_sibling();
+    }
 }
 
 /// Without the service: a file of the user, and back.

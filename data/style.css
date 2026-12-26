@@ -174,6 +174,76 @@ tile.current {
   outline: 3px solid white;
 }
 
+/* The reports of ProtonDB */
+.reports {
+  color: white;
+  background: #101413;
+}
+
+.reports headerbar,
+.reports headerbar button { color: white; }
+.reports headerbar { background: none; box-shadow: none; }
+.reports .body { padding: 12px 24px 36px 24px; }
+.reports .about { color: alpha(white, 0.78); }
+.reports .game-title { font-size: 46px; }
+
+.reports .tier {
+  min-width: 180px;
+  padding: 7px 20px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #111;
+  border-radius: 6px;
+}
+
+.reports .tier.platinum { background: #b4c7dc; }
+.reports .tier.gold { background: #cfb53b; }
+.reports .tier.silver { background: #a6a6a6; }
+.reports .tier.bronze { background: #cd7f32; }
+.reports .tier.borked { background: #ef4a55; }
+.reports .tier.pending { background: #a0a0a6; }
+
+.reports .report,
+.reports .launch-option { border-radius: 8px; }
+
+.reports .report {
+  padding: 16px 18px;
+  background: alpha(white, 0.07);
+}
+
+.reports .report:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 2px;
+}
+
+.reports .launch-option {
+  padding: 8px 8px 8px 14px;
+  background: alpha(black, 0.35);
+}
+
+.reports .body > box > .launch-option { background: alpha(white, 0.07); }
+
+.reports .body button {
+  color: white;
+  background: alpha(white, 0.13);
+  border-radius: 6px;
+}
+
+.reports .body button.flat { background: none; }
+.reports .body button:hover { background: alpha(white, 0.22); }
+
+.reports .body button:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 1px;
+}
+
+.reports .works { font-weight: 700; color: #6fd08c; }
+.reports .broken { font-weight: 700; color: #ff7b83; }
+.reports .with { font-weight: 600; }
+.reports .details { color: alpha(white, 0.78); }
+.reports .quiet { font-size: 13px; color: alpha(white, 0.6); }
+.reports .caution { font-size: 13px; color: #f0c05a; }
+
 /* What the buttons of the controller do */
 .hint-strip {
   color: white;
