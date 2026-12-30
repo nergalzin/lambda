@@ -120,6 +120,17 @@ fn main() {
         ui.window.visible_dialog().is_none()
     });
 
+    ui.is_steam_running.set(|| false);
+    ui.is_heroic_running.set(|| false);
+    protons(&ui.places.home, &ui.places.config);
+    ui.show_proton_games(None);
+    pump(800);
+    shot("proton");
+    ui.show_proton_versions();
+    wait("the versions", || !ui.proton_page.is_loading());
+    shot("versions");
+    act("win.back-to-library", None);
+
     let preferences = ui.preferences();
     preferences
         .dialog
@@ -141,6 +152,59 @@ fn main() {
     ui.on_pad(Event::Connected(1, Family::Playstation));
     press(1, Button::DPadRight);
     shot("collection");
+}
+
+/// Steam and Heroic with some versions of Proton, which are empty.
+fn protons(home: &Path, config: &Path) {
+    let write = |path: PathBuf, text: String| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let steam = home.join(".steam/steam");
+    for id in ["GE-Proton11-20", "GE-Proton11-9"] {
+        let folder = steam.join("compatibilitytools.d").join(id);
+        let text = format!(
+            "\"compatibilitytools\" {{ \"compat_tools\" {{ \"{id}\" {{ \"from_oslist\" \"windows\" }} }} }}"
+        );
+        write(folder.join("compatibilitytool.vdf"), text);
+        write(folder.join("proton"), String::new());
+        // It takes no room in the disk
+        let file = std::fs::File::create(folder.join("files")).unwrap();
+        file.set_len(1_640_000_000).unwrap();
+    }
+    write(
+        steam.join("steamapps/libraryfolders.vdf"),
+        format!("\"path\" \"{}\"", steam.display()),
+    );
+    write(
+        steam.join("steamapps/appmanifest_1493710.acf"),
+        "\"StateFlags\" \"4\"\n\"installdir\" \"Proton - Experimental\"".into(),
+    );
+    let names = [
+        "InstallConfigStore",
+        "Software",
+        "Valve",
+        "Steam",
+        "CompatToolMapping",
+    ];
+    let game = |id: &str, tool: &str| format!("\"{id}\"\n{{\n\"name\" \"{tool}\"\n}}\n");
+    let text = format!(
+        "{}{}{}{}",
+        names.map(|name| format!("\"{name}\"\n{{\n")).concat(),
+        game("0", "proton_experimental"),
+        game("9000003", "GE-Proton11-20"),
+        "}\n".repeat(names.len())
+    );
+    write(steam.join("config/config.vdf"), text);
+    let heroic = config.join("heroic");
+    let version = |id: &str| {
+        let bin = steam.join("compatibilitytools.d").join(id).join("proton");
+        json!({"bin": bin, "name": id, "type": "proton"})
+    };
+    let settings = json!({"defaultSettings": {"wineVersion": version("GE-Proton11-20")}});
+    write(heroic.join("config.json"), settings.to_string());
+    let game = json!({"regent": {"wineVersion": version("GE-Proton11-9")}});
+    write(heroic.join("GamesConfig/regent.json"), game.to_string());
 }
 
 /// Made up, as the games.

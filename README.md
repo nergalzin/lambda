@@ -43,6 +43,8 @@ for them.
 | **Import** from ten sources, each with its switch | **Online services**, off until you turn them on |
 | ![The reports of ProtonDB about a game, with the launch options that worked](docs/screenshots/reports.png) | ![The guide of launch options](docs/screenshots/guide.png) |
 | **Reports of ProtonDB**, with launch options to apply | **A guide** of what each launch option does |
+| ![The games of Steam and Heroic with the version of Proton of each one](docs/screenshots/proton.png) | ![The versions of Proton, with who uses them](docs/screenshots/versions.png) |
+| **Proton**, for each game of Steam and Heroic | **The versions of Proton**, to install and remove |
 
 ## Install
 

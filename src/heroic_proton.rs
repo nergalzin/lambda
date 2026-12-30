@@ -21,7 +21,7 @@ const KEY: &str = "wineVersion";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Version {
     pub name: String,
-    /// The program Heroic starts
+    /// The program Heroic starts, with the path it has for Heroic
     pub bin: PathBuf,
     is_proton: bool,
 }
@@ -74,6 +74,7 @@ pub fn installed(root: &Path, steam: &[Tool]) -> Vec<Version> {
 fn version(folder: &Path, is_proton: bool) -> Option<Version> {
     let bin = folder.join(if is_proton { "proton" } else { "bin/wine" });
     bin.is_file().then_some(())?;
+    let bin = host::outside(&bin);
     Some(Version {
         name: folder.file_name()?.to_str()?.to_owned(),
         bin,
@@ -111,6 +112,10 @@ fn parse(value: &Value) -> Option<Version> {
 }
 
 impl Version {
+    pub fn exists(&self) -> bool {
+        host::inside(&self.bin).is_file()
+    }
+
     /// The folder of Steam has more than one path.
     pub fn is_same(&self, other: &Self) -> bool {
         self.bin == other.bin || real(&self.bin) == real(&other.bin)
@@ -128,7 +133,9 @@ impl Version {
         let folder = self.bin.ancestors().nth(2).unwrap_or(Path::new(""));
         let library = |name: &str| {
             let path = folder.join(name);
-            let path = path.is_dir().then(|| path.to_string_lossy().into_owned());
+            let path = host::inside(&path)
+                .is_dir()
+                .then(|| path.to_string_lossy().into_owned());
             path.unwrap_or_default()
         };
         json!({
@@ -140,7 +147,8 @@ impl Version {
 }
 
 fn real(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.into())
+    let path = host::inside(path);
+    fs::canonicalize(&path).unwrap_or(path)
 }
 
 /// Games made for Linux, and the ones of the browser, do not use any.

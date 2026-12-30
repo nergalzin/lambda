@@ -629,7 +629,7 @@ fn heroic_state(root: &std::path::Path, tools: &[proton::Tool], is_open: bool) -
     let games = heroic_proton::choices(root);
     // Like the Wine of the system, which Heroic also offers
     for one in games.values().chain(&heroic_proton::default(root)) {
-        if one.bin.is_file() && !versions.iter().any(|version| version.is_same(one)) {
+        if one.exists() && !versions.iter().any(|version| version.is_same(one)) {
             versions.push(one.clone());
         }
     }

@@ -25,6 +25,17 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" date="2026-12-30">
+      <description>
+        <p>Choose the Proton of each game, and manage its versions.</p>
+        <ul>
+          <li>Proton, in the main menu, shows the version each game of Steam and Heroic uses, and changes it while the launcher is closed</li>
+          <li>Manage Versions… shows the size of each version and the games that use it, and removes the ones you do not need</li>
+          <li>It installs GE-Proton, and says when there is a new one if you turn that on. The versions of Valve are installed through Steam</li>
+          <li>The menu of a game has icons and groups, and no longer repeats the buttons of the page</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-26">
       <description>
         <p>Read the reports of ProtonDB, and use what worked for others.</p>
