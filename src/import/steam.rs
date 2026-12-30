@@ -59,6 +59,12 @@ pub fn read(reader: &Reader, scan: &mut Scan) {
     }
 }
 
+/// The folders with games, the disks that are not there included.
+pub(crate) fn libraries(root: &Path) -> Vec<PathBuf> {
+    let text = fs::read_to_string(root.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
+    values(&text, "path").map(PathBuf::from).collect()
+}
+
 struct Manifest {
     id: String,
     name: String,

@@ -158,7 +158,7 @@ The ID is the name of its file in `games/`, without `.json`.
 | Ctrl+F | Search |
 | Ctrl+N | Add a game |
 | Ctrl+I | Import games |
-| Ctrl+Z | Undo an import, hiding, removing, or changing a collection |
+| Ctrl+Z | Undo an import, hiding, removing, or changing a collection, the launch options or the Proton |
 | Ctrl+H | Show the hidden games |
 | Delete | Remove the game that is chosen |
 | Ctrl+, | Preferences |
@@ -178,6 +178,23 @@ game, or "Background…", to change the image behind it. The two buttons on top 
 
 The images you choose are never replaced by a download. The background is the same in the three
 layouts. Searching needs [SteamGridDB](#online-services) turned on.
+
+## Proton
+
+For the games of Steam, right click a cover (or use the button with three dots) and open "Proton…" to
+choose the version that runs the game. It is the same choice as in the properties of the game in Steam,
+under Compatibility.
+
+- It lists the versions in this computer: the ones from Valve, the ones in `compatibilitytools.d` in the
+  folder of Steam, like GE-Proton, and the ones installed in the system.
+- "Default of Steam" leaves the choice to Steam.
+- When the version of a game is not in the computer anymore, it has a warning.
+- Undo brings back the one it had.
+- Steam has to be closed, because it would undo the change. While it is open, Lambda shows the version and
+  offers to open the properties of the game.
+
+This changes only that game in `config/config.vdf`, in the folder of Steam, and leaves a copy of the file
+as it was beside it, named `config.vdf.lambda-backup`. It does not use the internet.
 
 ## Favorites and collections
 
@@ -347,6 +364,8 @@ them. What you write there is what the app shows.
 | `src/ui/protondb_page.rs` | The reports of ProtonDB |
 | `src/explain.rs`, `src/ui/guide.rs` | What each launch option does, and the guide |
 | `src/launch_options.rs`, `src/ui/launch_options.rs` | Changing the launch options of a game of Steam |
+| `src/proton.rs`, `src/ui/proton.rs` | Choosing the version of Proton of a game of Steam |
+| `src/vdf.rs` | Reading and replacing the settings files of Steam |
 | `src/ui/images.rs` | Choosing the cover of a game and the image behind it |
 | `src/ui/online.rs` | What the window does with the online services |
 | `examples/bench.rs` | Start time, memory and search time of a given library |

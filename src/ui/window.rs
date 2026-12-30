@@ -50,6 +50,8 @@ pub(super) enum Undo {
     },
     /// The Steam ID of a game, and what it had
     LaunchOptions(String, Option<String>),
+    /// The same, with its version of Proton
+    Proton(String, Option<String>),
 }
 
 pub struct MainWindow {
@@ -394,6 +396,9 @@ impl MainWindow {
             on_game("cover", |this, item| {
                 this.choose_image(item, Kind::Cover);
             }),
+            on_game("proton", |this, item| {
+                this.choose_proton(item);
+            }),
             on_game("open-client", Self::open_client),
             on_game("protondb", |this, item| {
                 if let Some(rating) = this.ratings.get(&item.game()) {
@@ -649,6 +654,9 @@ impl MainWindow {
             }
             Undo::LaunchOptions(id, before) => {
                 self.write_launch_options(&id, before.as_deref());
+            }
+            Undo::Proton(id, before) => {
+                self.write_proton(&id, before.as_deref());
             }
         }
     }

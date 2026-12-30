@@ -12,6 +12,7 @@ use crate::animation::Player;
 use crate::artwork::COVER;
 use crate::covers::Covers;
 use crate::game::Game;
+use crate::online::steam_id;
 use crate::platform::badge;
 use crate::ui::item::GameItem;
 
@@ -369,6 +370,9 @@ pub fn game_menu(game: &Game) -> gio::Menu {
     menu.append_section(None, &section);
 
     let outside = gio::Menu::new();
+    if steam_id(game).is_some() {
+        outside.append_item(&entry("Proton…", "win.proton", &id));
+    }
     if let Some(badge) = badge(game) {
         let label = format!("Open {}", badge.client.name);
         outside.append_item(&entry(&label, "win.open-client", &id));

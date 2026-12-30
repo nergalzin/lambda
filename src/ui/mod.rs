@@ -19,6 +19,7 @@ mod launch_options;
 mod online;
 pub mod online_page;
 pub mod preferences;
+pub mod proton;
 pub mod protondb_page;
 pub mod stage;
 pub mod tabs;

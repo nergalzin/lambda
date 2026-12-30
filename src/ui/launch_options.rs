@@ -14,7 +14,7 @@ use crate::ui::item::GameItem;
 use crate::ui::window::{MainWindow, Undo};
 
 impl MainWindow {
-    fn steam_folder(&self) -> Option<PathBuf> {
+    pub(super) fn steam_folder(&self) -> Option<PathBuf> {
         self.places
             .locate(Source::Steam, &self.settings.borrow().import)
     }
@@ -147,15 +147,20 @@ impl MainWindow {
                         return;
                     }
                     this.window.clipboard().set_text(&new);
-                    let command = format!("xdg-open steam://gameproperties/{id}");
-                    match launch::run(&command, &glib::home_dir()) {
-                        Ok(()) => this.toast("Copied. Paste them in Launch Options"),
-                        Err(error) => this.toast(&format!("Couldn't open Steam: {error}")),
-                    }
+                    this.open_steam_properties(&id, "Copied. Paste them in Launch Options");
                 }
             ),
         );
         dialog.present(Some(&self.window));
+    }
+
+    /// `next` is what the user has to do there.
+    pub(super) fn open_steam_properties(&self, id: &str, next: &str) {
+        let command = format!("xdg-open steam://gameproperties/{id}");
+        match launch::run(&command, &glib::home_dir()) {
+            Ok(()) => self.toast(next),
+            Err(error) => self.toast(&format!("Couldn't open Steam: {error}")),
+        }
     }
 
     /// The page of the reports is in the place of the library.

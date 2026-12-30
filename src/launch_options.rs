@@ -4,13 +4,14 @@
 //! while Steam is closed. Everything else in the file stays as it was, byte by byte.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use gtk::glib;
 
 use crate::host;
+use crate::vdf::{self, Line, escaped, unknown, walk};
 
 const APPS: [&str; 5] = ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"];
 const KEY: &str = "LaunchOptions";
@@ -43,20 +44,8 @@ pub fn write(folder: &Path, app: &str, options: Option<&str>) -> io::Result<Opti
     if Config::parse(&new, app)?.value.as_deref() != options {
         return Err(unknown());
     }
-    let mut backup = path.clone().into_os_string();
-    backup.push(".lambda-backup");
-    fs::copy(&path, backup)?;
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or_else(unknown)?)?;
-    file.write_all(&new)?;
-    file.as_file()
-        .set_permissions(fs::metadata(&path)?.permissions())?;
-    file.as_file().sync_all()?;
-    file.persist(&path)?;
+    vdf::replace(&path, &new)?;
     Ok(config.value)
-}
-
-fn unknown() -> io::Error {
-    io::Error::other("the settings of Steam are not as expected")
 }
 
 /// The settings of the account that is used. With many and no way to know, none: the others may
@@ -92,69 +81,6 @@ fn last_account(bytes: &[u8]) -> Option<u64> {
     })
     .ok()?;
     last
-}
-
-enum Line {
-    Value(String, String),
-    End,
-}
-
-/// Goes over the values and the ends of the sections, with the names of the sections they are in
-/// and the number of the line.
-fn walk(bytes: &[u8], mut found: impl FnMut(&[String], usize, Line)) -> io::Result<()> {
-    let mut sections = Vec::new();
-    let mut name = None;
-    for (number, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
-        let line = String::from_utf8_lossy(line);
-        match line.trim() {
-            "" => {}
-            "{" => sections.push(name.take().ok_or_else(unknown)?),
-            "}" => {
-                found(&sections, number, Line::End);
-                sections.pop().ok_or_else(unknown)?;
-            }
-            line => {
-                let (key, rest) = quoted(line).ok_or_else(unknown)?;
-                if rest.trim().is_empty() {
-                    name = Some(key);
-                } else {
-                    let (value, _) = quoted(rest).ok_or_else(unknown)?;
-                    found(&sections, number, Line::Value(key, value));
-                }
-            }
-        }
-    }
-    if sections.is_empty() {
-        Ok(())
-    } else {
-        Err(unknown())
-    }
-}
-
-/// The text between the first quotes, and what is after it.
-fn quoted(line: &str) -> Option<(String, &str)> {
-    let line = line.trim_start().strip_prefix('"')?;
-    let mut text = String::new();
-    let mut characters = line.char_indices();
-    while let Some((position, character)) = characters.next() {
-        match character {
-            '"' => return Some((text, &line[position + 1..])),
-            '\\' => text.push(match characters.next()?.1 {
-                'n' => '\n',
-                't' => '\t',
-                other => other,
-            }),
-            other => text.push(other),
-        }
-    }
-    None
-}
-
-fn escaped(text: &str) -> String {
-    text.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\t', "\\t")
 }
 
 struct Config<'a> {

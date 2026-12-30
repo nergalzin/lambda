@@ -21,10 +21,12 @@ pub mod library;
 pub mod online;
 pub mod platform;
 pub mod playtime;
+pub mod proton;
 pub mod query;
 pub mod search_provider;
 pub mod settings;
 pub mod ui;
 pub mod update;
+mod vdf;
 
 pub const APP_ID: &str = "io.github.nergalzin.Lambda";

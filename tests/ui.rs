@@ -1152,6 +1152,7 @@ fn reports(ui: &Rc<MainWindow>, steam: &Path) {
     action(ui, "undo", None);
     assert_eq!(options().as_deref(), Some("mangohud %command%"));
     fs::remove_dir_all(steam.join("userdata")).unwrap();
+    proton(ui, steam, &item);
 
     // With a controller, from card to card
     let press = |button| {
@@ -1423,6 +1424,112 @@ fn background(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
         fs::read(&art).is_ok_and(|image| image == HERO)
     });
     wait("the dialog to close", closed);
+}
+
+/// The version of Proton of a game of Steam.
+fn proton(ui: &Rc<MainWindow>, steam: &Path, item: &GameItem) {
+    let closed = || ui.window.visible_dialog().is_none();
+    let names = [
+        "InstallConfigStore",
+        "Software",
+        "Valve",
+        "Steam",
+        "CompatToolMapping",
+    ];
+    let game = |id: &str, tool: &str| {
+        format!(
+            "\"{id}\"\n{{\n\"name\"\t\t\"{tool}\"\n\"config\"\t\t\"\"\n\"priority\"\t\t\"250\"\n}}\n"
+        )
+    };
+    fs::create_dir_all(steam.join("config")).unwrap();
+    fs::write(
+        steam.join("config/config.vdf"),
+        format!(
+            "{}{}{}{}",
+            names.map(|name| format!("\"{name}\"\n{{\n")).concat(),
+            game("0", "proton_11"),
+            game("620", "GE-Proton11-6"),
+            "}\n".repeat(names.len())
+        ),
+    )
+    .unwrap();
+    for id in ["GE-Proton11-9", "GE-Proton11-20"] {
+        let folder = steam.join("compatibilitytools.d").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        let text = format!(
+            "\"compatibilitytools\" {{ \"compat_tools\" {{ \"{id}\" {{ \"from_oslist\" \"windows\" }} }} }}"
+        );
+        fs::write(folder.join("compatibilitytool.vdf"), text).unwrap();
+    }
+    let chosen = || lambda::proton::read(steam, "620").unwrap().game;
+
+    // Only looking, while Steam is open
+    ui.is_steam_running.set(|| true);
+    let dialog = ui.choose_proton(item).unwrap();
+    pump(500);
+    shot(ui, "proton-steam-open");
+    assert!(dialog.banner.is_revealed());
+    assert!(dialog.rows.iter().all(|(_, row)| !row.is_activatable()));
+    dialog.dialog.force_close();
+    wait("the dialog to close", closed);
+
+    // The one it has is not installed anymore
+    ui.is_steam_running.set(|| false);
+    let dialog = ui.choose_proton(item).unwrap();
+    pump(500);
+    shot(ui, "proton");
+    let titles: Vec<_> = dialog.rows.iter().map(|(_, row)| row.title()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Default of Steam",
+            "GE-Proton11-6",
+            "GE-Proton11-20",
+            "GE-Proton11-9"
+        ]
+    );
+    assert!(!dialog.banner.is_revealed() && !dialog.rows[1].1.is_activatable());
+    dialog.rows[2].1.emit_by_name::<()>("activated", &[]);
+    wait("the dialog to close", closed);
+    assert_eq!(chosen().as_deref(), Some("GE-Proton11-20"));
+    pump(300);
+    shot(ui, "proton-chosen");
+    action(ui, "undo", None);
+    assert_eq!(chosen().as_deref(), Some("GE-Proton11-6"));
+
+    // With a controller, back to the one of Steam
+    let dialog = ui.choose_proton(item).unwrap();
+    pump(500);
+    let press = |button| {
+        ui.on_pad(Event::Button(9, button, true));
+        ui.on_pad(Event::Button(9, button, false));
+        pump(80);
+    };
+    ui.on_pad(Event::Connected(9, Family::Xbox));
+    for _ in 0..6 {
+        if dialog.rows[0].1.has_focus() {
+            break;
+        }
+        press(Button::DPadDown);
+    }
+    assert!(dialog.rows[0].1.has_focus());
+    press(Button::DPadDown);
+    assert!(dialog.rows.iter().skip(1).any(|(_, row)| row.has_focus()));
+    press(Button::DPadUp);
+    press(Button::South);
+    wait("the dialog to close", closed);
+    assert_eq!(chosen(), None);
+
+    // Opened while the dialog was there: nothing is written
+    let dialog = ui.choose_proton(item).unwrap();
+    ui.is_steam_running.set(|| true);
+    dialog.rows[1].1.emit_by_name::<()>("activated", &[]);
+    wait("the dialog to close", closed);
+    assert_eq!(chosen(), None);
+    ui.is_steam_running.set(|| false);
+    // Games of other launchers do not have it
+    let other = ui.find("alpha").unwrap();
+    assert!(ui.choose_proton(&other).is_none());
 }
 
 fn controller(ui: &Rc<MainWindow>, root: &Path) {
