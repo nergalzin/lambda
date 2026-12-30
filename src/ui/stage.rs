@@ -159,7 +159,7 @@ impl Stage {
         stage
     }
 
-    fn hero(&self) -> &Rc<Hero> {
+    pub(super) fn hero(&self) -> &Rc<Hero> {
         self.imp().hero.get().expect("set by new()")
     }
 

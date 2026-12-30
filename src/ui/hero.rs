@@ -10,8 +10,8 @@ use crate::dates;
 use crate::online::protondb::Ratings;
 use crate::platform::{Icon, badge};
 use crate::playtime;
+use crate::ui::game_menu::{InPage, game_menu};
 use crate::ui::item::GameItem;
-use crate::ui::tile::game_menu;
 
 pub struct Hero {
     pub widget: gtk::Box,
@@ -118,8 +118,10 @@ impl Hero {
             #[weak]
             this,
             move |button| {
-                let menu = this.item().map(|item| game_menu(&item.game()));
-                button.set_menu_model(menu.as_ref());
+                let menu = this
+                    .item()
+                    .map(|item| game_menu(&item.game(), this.in_page()));
+                button.set_popover(menu.as_ref());
             }
         ));
         this
@@ -139,6 +141,14 @@ impl Hero {
     pub fn set_few_buttons(&self, few: bool) {
         self.favorite.set_visible(!few);
         self.collections.set_visible(!few);
+    }
+
+    /// What the menu of the game does not have to repeat.
+    pub fn in_page(&self) -> InPage {
+        InPage {
+            quick_buttons: self.favorite.get_visible() && self.collections.get_visible(),
+            client: self.line.get_visible(),
+        }
     }
 
     pub fn set_line_visible(&self, visible: bool) {

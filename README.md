@@ -145,8 +145,8 @@ The ID is the name of its file in `games/`, without `.json`.
 
 - Click a cover to choose the game, and Play, two clicks or Enter to play it. A preference makes one
   click enough.
-- Right click a cover (or press the Menu key) for the rest: edit, hide, remove, open its launcher,
-  search it on the web. The button with three dots has the same.
+- Right click a cover (or press the Menu key) for the rest: its Proton, search it on the web, edit,
+  change its images, hide, remove. The button with three dots has the same.
 - Type anywhere to search by name or developer. Enter goes to the results.
 - The tabs on top show the favorites, the collections and each source.
 - The image behind the game is the one Steam keeps in your computer, one from SteamGridDB, or the cover.
@@ -198,8 +198,9 @@ as it was beside it, named `config.vdf.lambda-backup`. It does not use the inter
 
 ## Favorites and collections
 
-The buttons and the menu of a game add it to the favorites and to your collections. A game can be in
-many. "Collections…" also creates new ones. Both appear in the tabs.
+The star and the bookmark beside Play add the game to the favorites and to your collections. Where they do
+not fit, in a narrow window, they are in the menu of the game. A game can be in many.
+"Collections…" also creates new ones. Both appear in the tabs.
 
 To rename or delete a collection, open it and use the pencil on top. Its games stay in the library.
 A collection goes away with its last game.
@@ -355,7 +356,7 @@ them. What you write there is what the app shows.
 | `src/ui/window.rs` | The window: it owns the games and everything that changes them |
 | `src/ui/stage.rs` | The page: its three layouts and the image behind |
 | `src/ui/current.rs`, `hero.rs` | The game that is chosen |
-| `src/ui/games.rs`, `tile.rs`, `item.rs` | The row and the grid, a cover, and a game as a list item |
+| `src/ui/games.rs`, `tile.rs`, `game_menu.rs`, `item.rs` | The row and the grid, a cover, its menu, and a game as a list item |
 | `src/ui/top.rs`, `tabs.rs` | The bar on top, with the tabs and the search |
 | `src/ui/updates.rs` | Checking for updates |
 | `src/ui/editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The dialogs |

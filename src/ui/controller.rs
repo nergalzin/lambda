@@ -9,6 +9,7 @@ use gtk::{gdk, glib};
 
 use crate::gamepad::{Action, Event, Family, Input};
 use crate::settings::{HintMode, HintStyle, Layout};
+use crate::ui::game_menu;
 use crate::ui::hints::{Context, hints};
 use crate::ui::tabs::Shown;
 use crate::ui::window::MainWindow;
@@ -191,7 +192,11 @@ impl MainWindow {
 
     fn move_focus(self: &Rc<Self>, direction: gtk::DirectionType) {
         if let Some(menu) = self.open_menu() {
-            menu.child_focus(direction);
+            if game_menu::is_game_menu(&menu) {
+                game_menu::move_focus(&menu, direction);
+            } else {
+                menu.child_focus(direction);
+            }
             return;
         }
         if let Some(dialog) = self.window.visible_dialog() {
@@ -330,7 +335,9 @@ impl MainWindow {
 
     fn back(self: &Rc<Self>) {
         if let Some(menu) = self.open_menu() {
-            menu.popdown();
+            if !game_menu::is_game_menu(&menu) || !game_menu::go_back(&menu) {
+                menu.popdown();
+            }
         } else if let Some(dialog) = self.window.visible_dialog() {
             // The preferences have pages inside
             let preferences = dialog.downcast_ref::<adw::PreferencesDialog>();

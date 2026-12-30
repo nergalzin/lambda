@@ -6,6 +6,7 @@
   <gresource prefix="/io/github/nergalzin/Lambda/icons/scalable/categories">
     <file alias="amazon-source-symbolic.svg">icons/amazon-source-symbolic.svg</file>
     <file alias="bottles-source-symbolic.svg">icons/bottles-source-symbolic.svg</file>
+    <file alias="cover-symbolic.svg">icons/cover-symbolic.svg</file>
     <file alias="epic-source-symbolic.svg">icons/epic-source-symbolic.svg</file>
     <file alias="faugus-source-symbolic.svg">icons/faugus-source-symbolic.svg</file>
     <file alias="flatpak-source-symbolic.svg">icons/flatpak-source-symbolic.svg</file>
@@ -14,6 +15,7 @@
     <file alias="itch-source-symbolic.svg">icons/itch-source-symbolic.svg</file>
     <file alias="legendary-source-symbolic.svg">icons/legendary-source-symbolic.svg</file>
     <file alias="lutris-source-symbolic.svg">icons/lutris-source-symbolic.svg</file>
+    <file alias="proton-symbolic.svg">icons/proton-symbolic.svg</file>
     <file alias="retroarch-source-symbolic.svg">icons/retroarch-source-symbolic.svg</file>
     <file alias="star-outline-symbolic.svg">icons/star-outline-symbolic.svg</file>
     <file alias="steam-source-symbolic.svg">icons/steam-source-symbolic.svg</file>

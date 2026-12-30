@@ -8,6 +8,7 @@ pub mod collections;
 mod controller;
 mod current;
 pub mod editor;
+pub mod game_menu;
 pub mod games;
 pub mod guide;
 pub mod hero;

@@ -6,35 +6,19 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, gio, glib, graphene, pango};
+use gtk::{gdk, glib, graphene, pango};
 
 use crate::animation::Player;
 use crate::artwork::COVER;
 use crate::covers::Covers;
-use crate::game::Game;
-use crate::online::steam_id;
-use crate::platform::badge;
+use crate::ui::game_menu::{InPage, game_menu};
 use crate::ui::item::GameItem;
+use crate::ui::stage::Stage;
 
 /// The size in the row, and the one of the game that is chosen.
 const SMALL: (f64, f64) = (112.0, 168.0);
 const LARGE: (f64, f64) = (140.0, 210.0);
 const GROW: u32 = 160;
-
-const WEB_SEARCHES: [(&str, &str); 6] = [
-    ("IGDB", "https://www.igdb.com/search?type=1&q="),
-    (
-        "SteamGridDB",
-        "https://www.steamgriddb.com/search/grids?term=",
-    ),
-    ("ProtonDB", "https://www.protondb.com/search?q="),
-    (
-        "PCGamingWiki",
-        "https://www.pcgamingwiki.com/w/index.php?search=",
-    ),
-    ("Lutris", "https://lutris.net/games?q="),
-    ("HowLongToBeat", "https://howlongtobeat.com/?q="),
-];
 
 mod imp {
     use super::*;
@@ -306,12 +290,20 @@ impl Tile {
         self.imp().name.set_visible(texture.is_none());
     }
 
+    fn in_page(&self) -> InPage {
+        let stage = self.ancestor(Stage::static_type()).and_downcast::<Stage>();
+        stage.map_or_else(InPage::default, |stage| stage.hero().in_page())
+    }
+
     /// Open the menu of the game, at the pointer or over the cover.
     pub fn open_menu(&self, at: Option<(f64, f64)>) {
         let Some(item) = self.item() else {
             return;
         };
-        let menu = gtk::PopoverMenu::from_model(Some(&game_menu(&item.game())));
+        let menu = game_menu(&item.game(), self.in_page());
+        // Its corner is at the pointer
+        menu.set_halign(gtk::Align::Start);
+        menu.set_position(gtk::PositionType::Bottom);
         menu.set_parent(self);
         let (x, y) = at.unwrap_or((
             f64::from(self.width()) / 2.0,
@@ -339,49 +331,4 @@ impl Tile {
     pub fn place_in(&self, widget: &impl IsA<gtk::Widget>) -> Option<graphene::Rect> {
         self.compute_bounds(widget)
     }
-}
-
-/// Everything that can be done with a game, but playing it.
-pub fn game_menu(game: &Game) -> gio::Menu {
-    let id = game.game_id.to_variant();
-    let entry = |label: &str, action: &str, target: &glib::Variant| {
-        let entry = gio::MenuItem::new(Some(label), None);
-        entry.set_action_and_target_value(Some(action), Some(target));
-        entry
-    };
-    let favorite = if game.favorite {
-        "Remove From Favorites"
-    } else {
-        "Add to Favorites"
-    };
-    let section = gio::Menu::new();
-    for (label, action) in [
-        (favorite, "win.favorite"),
-        ("Collections…", "win.collections"),
-        ("Edit", "win.edit"),
-        ("Cover…", "win.cover"),
-        ("Background…", "win.background"),
-        (if game.hidden { "Unhide" } else { "Hide" }, "win.hide"),
-        ("Remove", "win.remove"),
-    ] {
-        section.append_item(&entry(label, action, &id));
-    }
-    let menu = gio::Menu::new();
-    menu.append_section(None, &section);
-
-    let outside = gio::Menu::new();
-    if steam_id(game).is_some() {
-        outside.append_item(&entry("Proton…", "win.proton", &id));
-    }
-    if let Some(badge) = badge(game) {
-        let label = format!("Open {}", badge.client.name);
-        outside.append_item(&entry(&label, "win.open-client", &id));
-    }
-    let web = gio::Menu::new();
-    for (name, url) in WEB_SEARCHES {
-        web.append_item(&entry(name, "win.web-search", &url.to_variant()));
-    }
-    outside.append_submenu(Some("Search on the Web"), &web);
-    menu.append_section(None, &outside);
-    menu
 }

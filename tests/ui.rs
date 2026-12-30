@@ -21,6 +21,7 @@ use lambda::library::Library;
 use lambda::online::Services;
 use lambda::online::steamgriddb::Kind;
 use lambda::settings::{HintStyle, Layout, Settings};
+use lambda::ui::game_menu;
 use lambda::ui::item::GameItem;
 use lambda::ui::tabs::Shown;
 use lambda::ui::tile::Tile;
@@ -234,9 +235,42 @@ fn hero(ui: &Rc<MainWindow>, root: &Path) {
 
 fn hide_and_remove(ui: &Rc<MainWindow>, root: &Path) {
     choose(ui, "none");
-    let menu = lambda::ui::tile::game_menu(&ui.find("none").unwrap().game());
-    assert_eq!(menu.n_items(), 2);
-    action(ui, "hide", Some("none"));
+    // Its menu does not repeat the buttons of the page, unless there is no room for them
+    let menu = || -> Vec<String> {
+        let tile = ui.games.current_tile().unwrap();
+        tile.open_menu(None);
+        let menu = descendants::<gtk::Popover>(tile.upcast_ref()).remove(0);
+        let labels = game_menu::texts(&menu);
+        pump(400);
+        menu.popdown();
+        pump(300);
+        labels
+    };
+    let all = [
+        "Play",
+        "Search on the Web",
+        "Edit",
+        "Cover…",
+        "Background…",
+        "Hide",
+        "Remove",
+    ];
+    assert_eq!(menu(), all);
+    ui.hero.set_few_buttons(true);
+    assert_eq!(menu()[1..3], ["Add to Favorites", "Collections…"]);
+    ui.hero.set_few_buttons(false);
+    let tile = ui.games.current_tile().unwrap();
+    tile.open_menu(None);
+    let menu = descendants::<gtk::Popover>(tile.upcast_ref()).remove(0);
+    let buttons = descendants::<gtk::Button>(menu.upcast_ref());
+    let hide = buttons
+        .iter()
+        .find(|row| labels(row.upcast_ref()) == ["Hide"])
+        .unwrap();
+    hide.emit_clicked();
+    assert!(!menu.is_visible());
+    pump(300);
+    assert!(in_games(ui), "the focus is back in the games");
     assert!(!names(ui).contains(&"No Cover".into()));
     assert_eq!(file(root, "none")["hidden"], true);
     // The game that took its place is shown
@@ -1666,6 +1700,27 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     wait("the menu", || legend() == ["Cross Select", "Circle Close"]);
     pump(300);
     shot(ui, "game-menu");
+    // Around it, and to the searches and back
+    let focused = || {
+        let focus = gtk::prelude::GtkWindowExt::focus(&ui.window).unwrap();
+        labels(&focus).join("")
+    };
+    assert_eq!(focused(), "Play");
+    press(Button::DPadUp);
+    assert_eq!(focused(), "Remove");
+    press(Button::DPadDown);
+    assert_eq!(focused(), "Play");
+    while focused() != "Search on the Web" {
+        press(Button::DPadDown);
+    }
+    press(Button::DPadRight);
+    pump(400);
+    shot(ui, "game-menu-web");
+    press(Button::DPadDown);
+    assert_eq!(focused(), "IGDB");
+    press(Button::East);
+    assert_eq!(focused(), "Search on the Web");
+    assert_eq!(legend(), ["Cross Select", "Circle Close"]);
     // Nothing behind the menu reacts
     press(Button::North);
     assert!(!ui.top.is_searching());
