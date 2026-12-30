@@ -129,6 +129,24 @@ impl MainWindow {
             rows.push((tool, row));
         }
         group.set_visible(rows.len() > 1);
+        let manage = gtk::Button::builder()
+            .label("Manage Versions")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill"])
+            .build();
+        manage.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak]
+            dialog,
+            move |_| {
+                dialog.close();
+                this.show_proton_versions();
+            }
+        ));
+        let more = adw::PreferencesGroup::new();
+        more.add(&manage);
+        page.add(&more);
         dialog.present(Some(&self.window));
         Some(ProtonDialog {
             dialog,

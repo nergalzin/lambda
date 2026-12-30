@@ -21,6 +21,8 @@ mod online;
 pub mod online_page;
 pub mod preferences;
 pub mod proton;
+pub mod proton_games;
+pub mod proton_page;
 pub mod protondb_page;
 pub mod stage;
 pub mod tabs;

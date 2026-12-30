@@ -10,6 +10,7 @@ use gtk::{gio, glib};
 use crate::covers::Covers;
 use crate::dates::now;
 use crate::game::Game;
+use crate::heroic_proton;
 use crate::import::{self, Places, Plan, Scan, Source};
 use crate::library::Library;
 use crate::online::Services;
@@ -28,6 +29,8 @@ use crate::ui::import_page::ImportPage;
 use crate::ui::item::GameItem;
 use crate::ui::online::CoverJob;
 use crate::ui::preferences::Preferences;
+use crate::ui::proton_games::{Launcher, ProtonGames, launcher_of};
+use crate::ui::proton_page::ProtonPage;
 use crate::ui::protondb_page::ProtonDbPage;
 use crate::ui::stage::Stage;
 use crate::ui::tabs::Shown;
@@ -52,16 +55,21 @@ pub(super) enum Undo {
     LaunchOptions(String, Option<String>),
     /// The same, with its version of Proton
     Proton(String, Option<String>),
+    /// A game of Heroic, and what its settings had
+    HeroicProton(String, Option<serde_json::Value>),
 }
 
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
     pub stage: Stage,
-    /// The library, and the reports of ProtonDB
+    /// The library, the reports of ProtonDB and the versions of Proton
     pub pages: gtk::Stack,
     pub protondb_page: Rc<ProtonDbPage>,
+    pub proton_page: Rc<ProtonPage>,
+    pub proton_games: Rc<ProtonGames>,
     /// The tests have their own
     pub is_steam_running: Cell<fn() -> bool>,
+    pub is_heroic_running: Cell<fn() -> bool>,
     pub top: Top,
     pub hero: Rc<Hero>,
     pub games: Rc<Games>,
@@ -89,7 +97,7 @@ pub struct MainWindow {
     /// What can be undone, the last one at the end, each with its toast
     undo: RefCell<Vec<(adw::Toast, Undo)>>,
     pub(super) settings: RefCell<Settings>,
-    pub(super) places: Places,
+    pub places: Places,
     pub(super) services: Services,
     pub(super) ratings: Rc<Ratings>,
     pub(super) updating_covers: Cell<bool>,
@@ -163,6 +171,10 @@ impl MainWindow {
             .build();
         pages.add_named(&stage, Some("library"));
         pages.add_named(&protondb_page.widget, Some("protondb"));
+        let proton_page = ProtonPage::new();
+        pages.add_named(&proton_page.widget, Some("proton"));
+        let proton_games = ProtonGames::new();
+        pages.add_named(&proton_games.widget, Some("proton-games"));
         pages.set_visible_child_name("library");
 
         let toasts = adw::ToastOverlay::new();
@@ -191,6 +203,9 @@ impl MainWindow {
             stage,
             pages,
             protondb_page,
+            proton_page,
+            proton_games,
+            is_heroic_running: Cell::new(heroic_proton::is_running),
             is_steam_running: Cell::new(launch_options::is_steam_running),
             top,
             hero,
@@ -297,6 +312,7 @@ impl MainWindow {
             if let Some(this) = this.take() {
                 this.save_settings();
                 this.ratings.save();
+                this.proton_page.cancel();
             }
             glib::Propagation::Proceed
         });
@@ -396,8 +412,12 @@ impl MainWindow {
             on_game("cover", |this, item| {
                 this.choose_image(item, Kind::Cover);
             }),
-            on_game("proton", |this, item| {
-                this.choose_proton(item);
+            on_game("proton", |this, item| match launcher_of(item) {
+                Some((Launcher::Steam, _)) => {
+                    this.choose_proton(item);
+                }
+                Some((Launcher::Heroic, _)) => this.show_proton_games(Some(&item.id())),
+                None => {}
             }),
             on_game("open-client", Self::open_client),
             on_game("protondb", |this, item| {
@@ -420,7 +440,7 @@ impl MainWindow {
                 }
             }),
             simple("search", |this| {
-                if this.in_reports() {
+                if this.in_other_page() {
                     this.back_to_library();
                 }
                 this.set_searching(!this.top.is_searching());
@@ -429,7 +449,11 @@ impl MainWindow {
                 this.show_guide();
             }),
             simple("focus-games", |this| this.focus_games_if_lost()),
-            simple("protondb-back", |this| this.back_to_library()),
+            simple("back-to-library", |this| this.back_to_library()),
+            simple("go-back", |this| this.leave_page()),
+            simple("proton-games", |this| this.show_proton_games(None)),
+            simple("proton-versions", Self::show_proton_versions),
+            simple("refresh-proton", Self::refresh_proton_versions),
             simple("show-hidden", Self::show_hidden),
             simple("check-updates", |this| this.check_updates(false)),
             simple("preferences", |this| {
@@ -623,7 +647,7 @@ impl MainWindow {
         items.len()
     }
 
-    fn take_back(&self, undo: Undo) {
+    fn take_back(self: &Rc<Self>, undo: Undo) {
         match undo {
             Undo::Hide(id) => {
                 if let Some(item) = self.find(&id) {
@@ -657,6 +681,11 @@ impl MainWindow {
             }
             Undo::Proton(id, before) => {
                 self.write_proton(&id, before.as_deref());
+                self.reload_proton_games();
+            }
+            Undo::HeroicProton(id, before) => {
+                self.write_heroic(|root| heroic_proton::restore(root, &id, before));
+                self.reload_proton_games();
             }
         }
     }
@@ -832,6 +861,17 @@ impl MainWindow {
         self.pages.set_visible_child_name("protondb");
         self.protondb_page.grab_focus();
         self.update_hints();
+    }
+
+    /// From the versions to the games, when they were opened there.
+    pub(super) fn leave_page(self: &Rc<Self>) {
+        let is_in_versions = self.pages.visible_child_name().as_deref() == Some("proton");
+        if is_in_versions && self.proton_page.from_games.get() {
+            self.show_proton_games(None);
+            self.proton_games.manage.grab_focus();
+        } else {
+            self.back_to_library();
+        }
     }
 
     pub(super) fn back_to_library(self: &Rc<Self>) {
@@ -1140,6 +1180,7 @@ pub(super) fn main_menu() -> gio::Menu {
     library.append(Some("Show Hidden"), Some("win.show-hidden"));
     let app = gio::Menu::new();
     app.append(Some("Preferences"), Some("win.preferences"));
+    app.append(Some("Proton"), Some("win.proton-games"));
     app.append(Some("Launch Options Guide"), Some("win.guide"));
     app.append(Some("Check for Updates"), Some("win.check-updates"));
     app.append(Some("About Lambda"), Some("win.about"));

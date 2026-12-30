@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use adw::prelude::*;
 use common::server::Server;
-use common::{pump, wait};
+use common::{proton_archive, proton_release, pump, wait};
 use gilrs::{Axis, Button};
 use gtk::{gdk, graphene};
 use lambda::gamepad::{Event, Family};
@@ -861,6 +861,19 @@ fn web(path: &str, key: Option<&str>, address: &str) -> (u16, Vec<u8>) {
         "/cdn/still" => (200, STILL.into()),
         "/cdn/garbage" => (200, b"garbage".into()),
         "/releases/latest" => release(address),
+        "/ge" => {
+            let arch = std::env::consts::ARCH;
+            let titles = ["Released", "Released - bugged, do not use.", "Released"];
+            let versions = ["GE-Proton11-30", "GE-Proton11-29", "GE-Proton11-28"];
+            let all = versions.iter().zip(titles).map(|(tag, title)| {
+                proton_release(address, tag, title, &proton_file(&format!("{tag}-{arch}")))
+            });
+            json(all.collect())
+        }
+        path if path.starts_with("/ge-files/") => {
+            let name = path.rsplit('/').next().unwrap().trim_end_matches(".tar.gz");
+            (200, proton_file(name))
+        }
         path if path.starts_with("/files/") => (200, NEW_APP.into()),
         path if path.starts_with("/sgdb/") && key != Some("good") => (401, vec![]),
         path if path.starts_with("/sgdb/grids/steam/620") => {
@@ -1019,7 +1032,7 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     wait("the rating found by title", || {
         rating("faugus_Hades").is_some_and(|text| text.contains("Gold"))
     });
-    reports(ui, &steam);
+    reports(ui, &steam, server);
     assert_eq!(rating("alpha"), None);
     assert!(root.join("art/steam_620").exists(), "its wide image");
 
@@ -1061,7 +1074,7 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     });
 }
 
-fn reports(ui: &Rc<MainWindow>, steam: &Path) {
+fn reports(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     let widget = || ui.protondb_page.widget.clone().upcast::<gtk::Widget>();
     let is_open = || ui.pages.visible_child_name().as_deref() == Some("protondb");
     let labels = || {
@@ -1223,6 +1236,8 @@ fn reports(ui: &Rc<MainWindow>, steam: &Path) {
     assert_eq!(ui.hint_bar.text(), ["A Select", "B Back"]);
     press(Button::East);
     assert!(!is_open() && in_games(ui));
+    proton_games(ui, steam);
+    proton_versions(ui, steam, server);
     ui.on_pad(Event::Disconnected(9));
     action(ui, "protondb", Some("steam_620"));
 
@@ -1238,13 +1253,13 @@ fn reports(ui: &Rc<MainWindow>, steam: &Path) {
     ui.window.set_default_size(1170, 795);
     pump(300);
     // A game of another launcher, without reports
-    action(ui, "protondb-back", None);
+    action(ui, "back-to-library", None);
     choose(ui, "faugus_Hades");
     action(ui, "protondb", Some("faugus_Hades"));
     wait("the explanation", || count("No Reports Yet") == 1);
     pump(300);
     shot(ui, "reports-none");
-    action(ui, "protondb-back", None);
+    action(ui, "back-to-library", None);
     assert!(!is_open());
 }
 
@@ -1564,6 +1579,280 @@ fn proton(ui: &Rc<MainWindow>, steam: &Path, item: &GameItem) {
     // Games of other launchers do not have it
     let other = ui.find("alpha").unwrap();
     assert!(ui.choose_proton(&other).is_none());
+}
+
+/// The same bytes each time it is asked.
+fn proton_file(id: &str) -> Vec<u8> {
+    static FILES: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
+    let mut files = FILES.lock().unwrap();
+    if let Some((_, file)) = files.iter().find(|(known, _)| known == id) {
+        return file.clone();
+    }
+    let file = proton_archive(id);
+    files.push((id.into(), file.clone()));
+    file
+}
+
+/// The page with the versions of Proton.
+fn proton_versions(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
+    let page = &ui.proton_page;
+    let texts = || labels(page.widget.upcast_ref());
+    let has = |text: &str| texts().iter().any(|label| label == text);
+    let button = |card: &str, text: &str| -> Option<gtk::Button> {
+        let mut cards = Vec::new();
+        let mut child = page.cards.first_child();
+        while let Some(widget) = child {
+            child = widget.next_sibling();
+            cards.push(widget);
+        }
+        let card = cards
+            .into_iter()
+            .find(|widget| labels(widget).iter().any(|label| label == card))?;
+        descendants::<gtk::Button>(&card)
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some(text))
+    };
+    let ready = || wait("the versions", || !page.is_loading());
+    server.asked();
+    lambda::proton::write(steam, "620", Some("GE-Proton11-9")).unwrap();
+
+    // Nothing is asked until the user wants it
+    action(ui, "proton-versions", None);
+    ready();
+    pump(400);
+    shot(ui, "versions-off");
+    assert!(server.asked().is_empty());
+    assert!(has("GE-Proton11-20") && has("GE-Proton11-9") && has("Portal 2"));
+    assert!(!page.refresh.is_visible());
+    let turn_on = button("Look for new versions", "Turn On").unwrap();
+    turn_on.emit_clicked();
+    wait("the new version", || {
+        page.about.label() == "GE-Proton11-30 is available."
+    });
+    pump(400);
+    shot(ui, "versions");
+    assert_eq!(server.asked().len(), 1);
+    assert!(has("Its author says not to use this one"));
+    assert!(button("GE-Proton11-29", "Install").is_none());
+
+    // The answer is kept for a while
+    action(ui, "back-to-library", None);
+    action(ui, "proton-versions", None);
+    ready();
+    assert!(server.asked().is_empty());
+
+    button("GE-Proton11-30", "Install").unwrap().emit_clicked();
+    let arch = std::env::consts::ARCH;
+    let new = format!("GE-Proton11-30-{arch}");
+    wait("the download", || {
+        page.about.label() == "You have the newest GE-Proton."
+    });
+    assert!(!page.is_downloading() && has(&new));
+    assert!(steam.join("compatibilitytools.d").join(&new).is_dir());
+    pump(400);
+    shot(ui, "versions-installed");
+
+    // Not while Steam is open
+    ui.is_steam_running.set(|| true);
+    button("GE-Proton11-9", "Remove…").unwrap().emit_clicked();
+    pump(200);
+    assert!(ui.window.visible_dialog().is_none());
+    ui.is_steam_running.set(|| false);
+    button("GE-Proton11-9", "Remove…").unwrap().emit_clicked();
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .and_downcast::<adw::AlertDialog>();
+    let dialog = dialog.expect("a question");
+    assert!(dialog.body().contains("Portal 2"));
+    pump(400);
+    shot(ui, "versions-remove");
+    dialog.emit_by_name::<()>("response", &[&"remove"]);
+    dialog.force_close();
+    wait("the version to go", || !has("GE-Proton11-9"));
+    assert!(!steam.join("compatibilitytools.d/GE-Proton11-9").exists());
+    assert_eq!(lambda::proton::read(steam, "620").unwrap().game, None);
+
+    // With a controller, through every button and back
+    let press = |button| {
+        ui.on_pad(Event::Button(9, button, true));
+        ui.on_pad(Event::Button(9, button, false));
+        pump(60);
+    };
+    ui.on_pad(Event::Connected(9, Family::Xbox));
+    let last = button("GE-Proton11-28", "Install").unwrap();
+    for _ in 0..8 {
+        if last.has_focus() {
+            break;
+        }
+        press(Button::DPadDown);
+    }
+    assert!(last.has_focus());
+    press(Button::DPadDown);
+    assert!(last.has_focus(), "it stays at the end");
+    pump(300);
+    shot(ui, "versions-controller");
+    assert_eq!(ui.hint_bar.text(), ["A Select", "B Back"]);
+    press(Button::East);
+    assert!(in_games(ui));
+}
+
+/// The page with the version of every game, of Steam and of Heroic.
+fn proton_games(ui: &Rc<MainWindow>, steam: &Path) {
+    let page = &ui.proton_games;
+    let heroic = ui.places.config.join("heroic");
+    let enable = |enabled| {
+        let preferences = ui.preferences();
+        pump(300);
+        let sources = &preferences.import.sources;
+        let row = sources.iter().find(|(source, _)| *source == Source::Heroic);
+        let row = row.unwrap().1.downcast_ref::<adw::ExpanderRow>().unwrap();
+        row.set_enable_expansion(enabled);
+        preferences.dialog.force_close();
+        wait("the preferences to close", || {
+            ui.window.visible_dialog().is_none()
+        });
+    };
+    let game = |id: &str, title: &str, platform: &str| {
+        json!({"app_name": id, "title": title, "runner": "sideload",
+            "install": {"platform": platform}})
+    };
+    let games = [
+        game("w", "Windows Game", "Windows"),
+        game("l", "Linux Game", "linux"),
+    ];
+    fs::create_dir_all(heroic.join("sideload_apps")).unwrap();
+    fs::write(
+        heroic.join("sideload_apps/library.json"),
+        json!({"games": games}).to_string(),
+    )
+    .unwrap();
+    let default = json!({"bin": "/usr/bin/wine", "name": "wine-11", "type": "wine"});
+    fs::write(
+        heroic.join("config.json"),
+        json!({"defaultSettings": {"wineVersion": default}}).to_string(),
+    )
+    .unwrap();
+    let proton = steam.join("compatibilitytools.d/GE-Proton11-20");
+    fs::write(proton.join("proton"), "").unwrap();
+    enable(true);
+    ui.is_heroic_running.set(|| false);
+    ui.is_steam_running.set(|| false);
+    let done = || ui.window.lookup_action("import").unwrap().is_enabled();
+    action(ui, "import", None);
+    wait("the import", done);
+    if let Some(alert) = ui.window.visible_dialog() {
+        alert.force_close();
+        wait("the alert to close", || {
+            ui.window.visible_dialog().is_none()
+        });
+    }
+    lambda::proton::write(steam, "620", Some("GE-Proton11-6")).unwrap();
+
+    let text = |game: &str| page.button(game).map(|(_, text)| text);
+    let says = |game: &str, wanted: &str| {
+        wait(wanted, || text(game).as_deref() == Some(wanted));
+    };
+    let choose = |game: &str, option: &str| {
+        let (button, _) = page.button(game).unwrap();
+        button.popup();
+        pump(300);
+        let rows = descendants::<gtk::Button>(button.popover().unwrap().upcast_ref());
+        let row = rows
+            .iter()
+            .find(|row| labels(row.upcast_ref()) == [option])
+            .unwrap();
+        row.emit_clicked();
+        pump(200);
+    };
+    action(ui, "proton-games", None);
+    says("Portal 2", "GE-Proton11-6 (not found)");
+    says("Windows Game", "Default (wine-11)");
+    assert_eq!(text("Linux Game"), None);
+    pump(500);
+    shot(ui, "proton-games");
+
+    choose("Portal 2", "GE-Proton11-20");
+    says("Portal 2", "GE-Proton11-20");
+    let steam_choice = || lambda::proton::read(steam, "620").unwrap().game;
+    assert_eq!(steam_choice().as_deref(), Some("GE-Proton11-20"));
+    choose("Windows Game", "GE-Proton11-20");
+    says("Windows Game", "GE-Proton11-20");
+    let file = heroic.join("GamesConfig/w.json");
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let bin = proton.join("proton");
+    assert_eq!(saved["w"]["wineVersion"]["bin"], bin.to_str().unwrap());
+    action(ui, "undo", None);
+    says("Windows Game", "Default (wine-11)");
+    choose("Windows Game", "GE-Proton11-20");
+    says("Windows Game", "GE-Proton11-20");
+
+    // Each launcher alone
+    page.filters[2].1.set_active(true);
+    assert!(text("Portal 2").is_none() && text("Windows Game").is_some());
+    page.filters[0].1.set_active(true);
+    ui.is_heroic_running.set(|| true);
+    action(ui, "proton-games", None);
+    wait("the message", || {
+        page.about.label().contains("Heroic is open")
+    });
+    assert!(!page.button("Windows Game").unwrap().0.is_sensitive());
+    assert!(page.button("Portal 2").unwrap().0.is_sensitive());
+    pump(300);
+    shot(ui, "proton-games-open");
+    ui.is_heroic_running.set(|| false);
+
+    // From the menu of the game, with a controller
+    action(ui, "back-to-library", None);
+    action(ui, "proton", Some("heroic_sideload_w"));
+    let (button, _) = page.button("Windows Game").unwrap();
+    wait("the game", || button.focus_child().is_some());
+    let press = |button| {
+        ui.on_pad(Event::Button(9, button, true));
+        ui.on_pad(Event::Button(9, button, false));
+        pump(150);
+    };
+    press(Button::South);
+    wait("the versions", || {
+        ui.hint_bar.text() == ["A Select", "B Close"]
+    });
+    pump(300);
+    shot(ui, "proton-games-choices");
+    press(Button::DPadUp);
+    press(Button::South);
+    pump(300);
+    assert_eq!(text("Windows Game").as_deref(), Some("wine-11"));
+    choose("Windows Game", "GE-Proton11-20");
+    ui.window.set_default_size(420, 700);
+    pump(500);
+    shot(ui, "proton-games-narrow");
+    ui.window.set_default_size(1170, 795);
+    pump(300);
+
+    // The versions, with who uses each one, and back here
+    page.manage.emit_clicked();
+    wait("the versions", || !ui.proton_page.is_loading());
+    let texts = labels(ui.proton_page.widget.upcast_ref());
+    assert!(
+        ["Windows Game", "Portal 2"]
+            .iter()
+            .all(|name| texts.iter().any(|text| text == name))
+    );
+    pump(400);
+    shot(ui, "versions-launchers");
+    press(Button::East);
+    assert_eq!(
+        ui.pages.visible_child_name().as_deref(),
+        Some("proton-games")
+    );
+    press(Button::East);
+    assert!(in_games(ui));
+
+    enable(false);
+    for id in ["heroic_sideload_w", "heroic_sideload_l"] {
+        action(ui, "remove", Some(id));
+    }
+    fs::remove_dir_all(heroic).unwrap();
 }
 
 fn controller(ui: &Rc<MainWindow>, root: &Path) {

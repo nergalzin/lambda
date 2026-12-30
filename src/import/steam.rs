@@ -65,6 +65,14 @@ pub(crate) fn libraries(root: &Path) -> Vec<PathBuf> {
     values(&text, "path").map(PathBuf::from).collect()
 }
 
+/// The folder of an app of this library.
+pub(crate) fn folder(library: &Path, app: &str) -> Option<PathBuf> {
+    let apps = library.join("steamapps");
+    let text = fs::read_to_string(apps.join(format!("appmanifest_{app}.acf"))).ok()?;
+    let name = values(&text, "installdir").next()?;
+    (!name.is_empty()).then(|| apps.join("common").join(name))
+}
+
 struct Manifest {
     id: String,
     name: String,

@@ -11,6 +11,7 @@ pub struct OnlinePage {
     pub page: adw::PreferencesPage,
     pub protondb: adw::SwitchRow,
     pub steam: adw::SwitchRow,
+    pub ge_proton: adw::SwitchRow,
     pub key: adw::PasswordEntryRow,
     pub sgdb: adw::SwitchRow,
     pub prefer: adw::SwitchRow,
@@ -48,12 +49,18 @@ impl OnlinePage {
             "Steam Game Data",
             "Completes the developer of your Steam games. Sends their Steam ID to Steam",
         );
+        let ge_proton = switch(
+            "GE-Proton Versions",
+            "Looks for new ones when you open Proton Versions. Sends nothing about you or your games \
+             to GitHub",
+        );
         let data = adw::PreferencesGroup::builder()
             .title("Game Data")
             .description("Everything in this page is off until you turn it on")
             .build();
         data.add(&protondb);
         data.add(&steam);
+        data.add(&ge_proton);
 
         let key = adw::PasswordEntryRow::builder().title("API Key").build();
         let sgdb = switch(
@@ -113,6 +120,7 @@ impl OnlinePage {
             page,
             protondb,
             steam,
+            ge_proton,
             key,
             sgdb,
             prefer,
@@ -122,6 +130,7 @@ impl OnlinePage {
         };
         this.protondb.set_active(current.protondb);
         this.steam.set_active(current.steam);
+        this.ge_proton.set_active(current.ge_proton);
         this.key.set_text(&current.sgdb_key);
         this.sgdb.set_active(current.sgdb);
         this.prefer.set_active(current.sgdb_prefer);
@@ -133,9 +142,10 @@ impl OnlinePage {
 
     fn connect(&self, change: impl Fn(&dyn Fn(&mut OnlineSettings)) + Clone + 'static) {
         type Field = fn(&mut OnlineSettings) -> &mut bool;
-        let rows: [(&adw::SwitchRow, Field); 5] = [
+        let rows: [(&adw::SwitchRow, Field); 6] = [
             (&self.protondb, |s| &mut s.protondb),
             (&self.steam, |s| &mut s.steam),
+            (&self.ge_proton, |s| &mut s.ge_proton),
             (&self.sgdb, |s| &mut s.sgdb),
             (&self.prefer, |s| &mut s.sgdb_prefer),
             (&self.animated, |s| &mut s.sgdb_animated),

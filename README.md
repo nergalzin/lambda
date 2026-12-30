@@ -196,6 +196,33 @@ under Compatibility.
 This changes only that game in `config/config.vdf`, in the folder of Steam, and leaves a copy of the file
 as it was beside it, named `config.vdf.lambda-backup`. It does not use the internet.
 
+### Proton of your games
+
+"Proton", in the main menu, has every game of Steam and of Heroic in your library that uses Proton, with
+the icon of its launcher. Press the version of a game to choose another one. The change is saved at once,
+and Undo takes it back.
+
+- Close the launcher first: while Steam or Heroic is open, its games can only be looked at.
+- Heroic also uses the versions in the folder of Steam, so one download is enough for both.
+- For a game of Heroic, only its version changes in `GamesConfig`. The file as it was stays beside it,
+  with `.lambda-backup` at the end of its name.
+- "Proton…", in the menu of a game of Heroic, opens this page at that game.
+
+### Proton versions
+
+"Manage Versions…", in that page, shows every version in this computer, its size and the games that use
+it, by launcher.
+
+- **New versions of GE-Proton:** press Turn On, there or in Preferences, under Online. Each time you open
+  the page, Lambda asks GitHub for the list and says if there is a newer one than yours.
+- **Install** downloads about 600 MB, checks that the file is the one that was published, and puts it in
+  `compatibilitytools.d`. You can go on using Lambda meanwhile. If Steam is open, restart it to see the
+  new version.
+- The versions whose author says not to use them have a warning, and no Install button.
+- **Remove…** is for the versions in the folder of Steam, while Steam is closed, and Heroic too if its
+  games use it. Those games go back to the default of their launcher. A version that is the default can't
+  be removed, and the ones of Valve and of the system are managed by Steam and by your system.
+
 ## Favorites and collections
 
 The star and the bookmark beside Play add the game to the favorites and to your collections. Where they do
@@ -260,6 +287,7 @@ uses the internet when you check for updates.
 |---|---|---|
 | ProtonDB | How well each game runs on Linux, and the [reports](#reports-of-protondb) about it | The Steam ID of the game, to ProtonDB, and to GitHub when you open its reports. For games of other launchers, their title goes to the Steam store to find it |
 | Steam | The developer of your Steam games. Apps that are not games are removed, with Undo | The Steam ID of the games |
+| GE-Proton | The list of [versions](#proton-versions), when you open the page, and the ones you install | Nothing about you or your games, to GitHub |
 | SteamGridDB | Covers and backgrounds for the games you import, or for all with Update Covers, and the ones you search in Cover… and Background… | Your key, and the Steam ID or the title of the games, or the name you search |
 
 ### Reports of ProtonDB
@@ -366,6 +394,8 @@ them. What you write there is what the app shows.
 | `src/explain.rs`, `src/ui/guide.rs` | What each launch option does, and the guide |
 | `src/launch_options.rs`, `src/ui/launch_options.rs` | Changing the launch options of a game of Steam |
 | `src/proton.rs`, `src/ui/proton.rs` | Choosing the version of Proton of a game of Steam |
+| `src/heroic_proton.rs`, `src/ui/proton_games.rs` | The Proton of the games of Heroic, and the page with every game |
+| `src/proton_files.rs`, `src/ui/proton_page.rs` | Installing and removing versions of Proton, and their page |
 | `src/vdf.rs` | Reading and replacing the settings files of Steam |
 | `src/ui/images.rs` | Choosing the cover of a game and the image behind it |
 | `src/ui/online.rs` | What the window does with the online services |

@@ -3,6 +3,7 @@
 //! As with the launch options, it can only be changed while Steam is closed.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ const MAPPING: [&str; 5] = [
 const DEFAULT: &str = "0";
 /// What Steam writes for a choice of the user. The ones of Valve have less
 const PRIORITY: &str = "250";
-const FOLDER: &str = "compatibilitytools.d";
+pub(crate) const FOLDER: &str = "compatibilitytools.d";
 
 /// The ones of Valve: the app, how the settings call it, and its name. From the log of Steam.
 const VALVE: [(&str, &str, &str); 14] = [
@@ -55,6 +56,8 @@ pub struct Tool {
     pub id: String,
     pub name: String,
     pub origin: Origin,
+    /// Where it is, when it has a folder of its own
+    pub folder: Option<PathBuf>,
 }
 
 /// The versions in this computer. `steam` is the folder of Steam and `system` the ones with the
@@ -71,11 +74,13 @@ pub fn installed(steam: &Path, system: &[PathBuf]) -> Vec<Tool> {
     let libraries = steam::libraries(steam);
     for (app, id, name) in VALVE {
         let manifest = format!("steamapps/appmanifest_{app}.acf");
-        if libraries.iter().any(|path| path.join(&manifest).is_file()) {
+        let library = libraries.iter().find(|path| path.join(&manifest).is_file());
+        if let Some(library) = library {
             tools.push(Tool {
                 id: id.into(),
                 name: name.into(),
                 origin: Origin::Valve,
+                folder: steam::folder(library, app),
             });
         }
     }
@@ -100,15 +105,23 @@ fn custom(folder: &Path, origin: Origin) -> Vec<Tool> {
         .filter_map(|entry| {
             // A file alone can also be one, with the path of its folder inside
             let path = entry.path();
-            let file = if path.is_dir() {
-                path.join("compatibilitytool.vdf")
+            let (file, folder) = if path.is_dir() {
+                (path.join("compatibilitytool.vdf"), Some(path))
             } else {
-                path
+                (path, None)
             };
-            (file.extension()? == "vdf").then_some(())?;
-            fs::read(file).ok()
+            // Hidden: one that is being installed or removed
+            let is_hidden = entry.file_name().to_string_lossy().starts_with('.');
+            (!is_hidden && file.extension()? == "vdf").then_some(())?;
+            Some((fs::read(file).ok()?, folder))
         })
-        .flat_map(|bytes| manifest(&String::from_utf8_lossy(&bytes), origin))
+        .flat_map(|(bytes, folder)| {
+            let mut tools = manifest(&String::from_utf8_lossy(&bytes), origin);
+            for tool in &mut tools {
+                tool.folder.clone_from(&folder);
+            }
+            tools
+        })
         .collect()
 }
 
@@ -126,6 +139,7 @@ fn manifest(text: &str, origin: Origin) -> Vec<Tool> {
                         name: String::clone(&id),
                         id,
                         origin,
+                        folder: None,
                     });
                     for_windows.push(true);
                 }
@@ -191,7 +205,7 @@ fn tokens(text: &str) -> Vec<Token> {
 }
 
 /// With the numbers inside compared as numbers: 9 goes before 11.
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let parts = |text: &str| {
         let mut parts: Vec<(u64, String)> = vec![(0, String::new())];
         let mut in_number = false;
@@ -229,25 +243,49 @@ pub fn read(steam: &Path, app: &str) -> io::Result<Choice> {
     })
 }
 
+/// What was chosen for every game, and for the ones without a choice.
+pub fn choices(steam: &Path) -> io::Result<(HashMap<String, String>, Option<String>)> {
+    let bytes = fs::read(steam.join("config/config.vdf"))?;
+    let config = Config::parse(&bytes)?;
+    let default = config.tool(DEFAULT);
+    let games = config.games.into_iter();
+    let chosen = games.filter(|game| game.app != DEFAULT && !game.tool.is_empty());
+    Ok((chosen.map(|game| (game.app, game.tool)).collect(), default))
+}
+
+/// The games that use this version, and whether it is the default.
+pub fn users(steam: &Path, tool: &str) -> io::Result<(Vec<String>, bool)> {
+    let bytes = fs::read(steam.join("config/config.vdf"))?;
+    let config = Config::parse(&bytes)?;
+    let users = config.games.into_iter().filter(|game| game.tool == tool);
+    let mut apps: Vec<_> = users.map(|game| game.app).collect();
+    let all = apps.len();
+    apps.retain(|app| app != DEFAULT);
+    let is_default = apps.len() < all;
+    Ok((apps, is_default))
+}
+
 /// Without a tool, Steam chooses. Returns what there was.
 pub fn write(steam: &Path, app: &str, tool: Option<&str>) -> io::Result<Option<String>> {
     let path = fs::canonicalize(steam.join("config/config.vdf"))?;
     let bytes = fs::read(&path)?;
     let config = Config::parse(&bytes)?;
-    let new = config.with(app, tool)?;
-    // Steam has to read exactly this, and the same as before for the other games
-    let after = Config::parse(&new)?;
-    let others = |config: &Config| -> Vec<_> {
-        let games = config.games.iter().filter(|game| game.app != app);
-        games
-            .map(|game| (game.app.clone(), game.tool.clone()))
-            .collect()
-    };
-    if after.tool(app).as_deref() != tool || others(&after) != others(&config) {
-        return Err(unknown());
-    }
+    let (new, old) = config.change(app, tool)?;
     vdf::replace(&path, &new)?;
-    Ok(config.tool(app))
+    Ok(old)
+}
+
+/// Leaves the choice of these games to Steam, all at once.
+pub fn forget(steam: &Path, apps: &[String]) -> io::Result<()> {
+    if apps.is_empty() {
+        return Ok(());
+    }
+    let path = fs::canonicalize(steam.join("config/config.vdf"))?;
+    let mut bytes = fs::read(&path)?;
+    for app in apps {
+        bytes = Config::parse(&bytes)?.change(app, None)?.0;
+    }
+    vdf::replace(&path, &bytes)
 }
 
 struct Entry {
@@ -312,6 +350,23 @@ impl<'a> Config<'a> {
     fn tool(&self, app: &str) -> Option<String> {
         let game = self.games.iter().find(|game| game.app == app)?;
         Some(game.tool.clone()).filter(|tool| !tool.is_empty())
+    }
+
+    /// The new file, and what there was for this game.
+    fn change(&self, app: &str, tool: Option<&str>) -> io::Result<(Vec<u8>, Option<String>)> {
+        let new = self.with(app, tool)?;
+        // Steam has to read exactly this, and the same as before for the other games
+        let after = Config::parse(&new)?;
+        let others = |config: &Config| -> Vec<_> {
+            let games = config.games.iter().filter(|game| game.app != app);
+            games
+                .map(|game| (game.app.clone(), game.tool.clone()))
+                .collect()
+        };
+        if after.tool(app).as_deref() != tool || others(&after) != others(self) {
+            return Err(unknown());
+        }
+        Ok((new, self.tool(app)))
     }
 
     fn with(&self, app: &str, tool: Option<&str>) -> io::Result<Vec<u8>> {
@@ -421,6 +476,20 @@ mod tests {
     }
 
     #[test]
+    fn forgetting_a_version() {
+        let all = game("0", "GE-1", "75");
+        let (one, two) = (game("620", "GE-1", "250"), game("7", "GE-1", "250"));
+        let other = game("8", "GE-2", "250");
+        let steam = steam(&config(Some(&[all.clone(), one, other.clone(), two])));
+        let (apps, is_default) = users(steam.path(), "GE-1").unwrap();
+        assert_eq!(apps, ["620", "7"]);
+        assert!(is_default && !users(steam.path(), "GE-2").unwrap().1);
+        forget(steam.path(), &apps).unwrap();
+        let text = fs::read_to_string(steam.path().join("config/config.vdf")).unwrap();
+        assert_eq!(text, config(Some(&[all, other])));
+    }
+
+    #[test]
     fn the_first_choice() {
         let steam = steam(&config(None));
         assert_eq!(read(steam.path(), "620").unwrap(), Choice::default());
@@ -504,6 +573,7 @@ mod tests {
             ]
         );
         assert_eq!(tools[4].id, "proton_11");
+        assert_eq!(tools[0].folder, Some(own.join("GE-Proton11-20")));
         assert_eq!(name("proton_9", &tools), "Proton 9.0");
         assert_eq!(name("GE-gone", &tools), "GE-gone");
     }

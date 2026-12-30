@@ -6,13 +6,17 @@ use std::fs;
 use std::path::Path;
 
 use common::server::Server;
+use common::{archive, proton_archive, proton_release};
 use gtk::prelude::*;
 use lambda::animation;
 use lambda::artwork::{self, NewCover};
 use lambda::import::Image;
+use lambda::online::ge_proton::{self, Version};
 use lambda::online::protondb_reports;
 use lambda::online::steamgriddb::{self, Kind, Request};
 use lambda::online::{Failure, steam};
+use lambda::proton;
+use lambda::proton_files::{self, Step};
 use serde_json::json;
 
 const MOVING: &[u8] = include_bytes!("data/moving.webp");
@@ -278,4 +282,187 @@ fn animations_are_kept_and_still_images_converted() {
             let _ = animation::first_frame(&file);
         }
     }
+}
+
+#[test]
+fn versions_of_ge_proton() {
+    let arch = std::env::consts::ARCH;
+    let server = Server::new(move |path, _, address| {
+        assert_eq!(path, "/ge");
+        let new = |tag: &str, title: &str| proton_release(address, tag, title, b"x");
+        let mut other_computer = new("GE-Proton11-30", "");
+        other_computer["assets"].as_array_mut().unwrap().truncate(1);
+        let mut test = new("GE-Proton11-31", "");
+        test["prerelease"] = true.into();
+        ok(json!([
+            new("GE-Proton11-9", "GE-Proton11-9 Released"),
+            new(
+                "GE-Proton11-21",
+                "GE-Proton11-21 Released - bugged, do not use."
+            ),
+            new("GE-Proton11-20", "GE-Proton11-20 Released"),
+            other_computer,
+            test,
+        ]))
+    });
+    let cache = tempfile::tempdir().unwrap();
+    let versions = ge_proton::versions(&server.services(cache.path())).unwrap();
+    let tags: Vec<_> = versions
+        .iter()
+        .map(|v| (v.tag.as_str(), v.is_bad))
+        .collect();
+    assert_eq!(
+        tags,
+        [
+            ("GE-Proton11-21", true),
+            ("GE-Proton11-20", false),
+            ("GE-Proton11-9", false)
+        ]
+    );
+    assert_eq!(versions[1].id, format!("GE-Proton11-20-{arch}"));
+    assert_eq!(versions[1].date, 1_797_276_375);
+    let newer = |ids: &[&str]| ge_proton::newer(&versions, ids).map(|version| version.tag.clone());
+    assert_eq!(newer(&[]).as_deref(), Some("GE-Proton11-20"));
+    assert_eq!(
+        newer(&["GE-Proton9-27", "proton_11"]).as_deref(),
+        Some("GE-Proton11-20")
+    );
+    assert_eq!(
+        newer(&[&format!("GE-Proton11-20-{arch}"), "GE-Proton9-27"]),
+        None
+    );
+    assert_eq!(newer(&["GE-Proton11-20"]), None);
+}
+
+#[test]
+fn installing_and_removing_proton() {
+    let arch = std::env::consts::ARCH;
+    let good = proton_archive(&format!("GE-Proton11-20-{arch}"));
+    let other = tempfile::tempdir().unwrap();
+    fs::create_dir(other.path().join("game")).unwrap();
+    let other = archive(other.path(), "game");
+    let files = [
+        ("GE-Proton11-20", good.clone(), good.clone()),
+        (
+            "GE-Proton11-19",
+            good.clone(),
+            b"changed on the way".to_vec(),
+        ),
+        ("GE-Proton11-18", other.clone(), other),
+        (
+            "GE-Proton11-17",
+            b"not an archive".to_vec(),
+            b"not an archive".to_vec(),
+        ),
+    ];
+    let server = Server::new(move |path, _, address| {
+        if path == "/ge" {
+            let all = files
+                .iter()
+                .map(|(tag, file, _)| proton_release(address, tag, "", file));
+            return ok(all.collect());
+        }
+        let found = files
+            .iter()
+            .find(|(tag, ..)| path.contains(&format!("/{tag}/")));
+        found.map_or((404, vec![]), |(_, _, sent)| (200, sent.clone()))
+    });
+    let root = tempfile::tempdir().unwrap();
+    let steam = root.path();
+    let services = server.services(&steam.join("cache"));
+    let versions = ge_proton::versions(&services).unwrap();
+    let folder = steam.join("compatibilitytools.d");
+    let inside = || -> Vec<String> {
+        let entries = fs::read_dir(&folder).unwrap().flatten();
+        entries
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect()
+    };
+    let install = |version: &Version| proton_files::install(steam, &services, version, |_| true);
+
+    // Nothing is left of what fails
+    for version in &versions[1..] {
+        assert!(install(version).is_err(), "{}", version.tag);
+        assert!(inside().is_empty(), "{:?}", inside());
+    }
+    let canceled = proton_files::install(steam, &services, &versions[0], |_| false);
+    assert_eq!(canceled.unwrap_err(), "canceled");
+    let canceled = proton_files::install(steam, &services, &versions[0], |step| {
+        !matches!(step, Step::Unpacking)
+    });
+    // Unpacking may be faster than the question
+    if canceled.is_ok() {
+        fs::remove_dir_all(folder.join(&versions[0].id)).unwrap();
+    }
+    assert!(inside().is_empty());
+    let elsewhere = Version {
+        file: lambda::online::releases::File {
+            url: "http://127.0.0.1:1/file".into(),
+            ..versions[0].file.clone()
+        },
+        ..versions[0].clone()
+    };
+    assert!(install(&elsewhere).is_err(), "only from GE-Proton");
+
+    // With something left from before
+    fs::create_dir(folder.join(".lambda-old")).unwrap();
+    install(&versions[0]).unwrap();
+    assert_eq!(inside(), [versions[0].id.as_str()]);
+    assert!(install(&versions[0]).unwrap_err().contains("already there"));
+    let tools = proton::installed(steam, &[]);
+    assert_eq!(tools.len(), 1);
+    assert!(proton_files::size(tools[0].folder.as_ref().unwrap()) > 200_000);
+
+    // The default can't be removed, and without the settings nothing is
+    assert!(proton_files::remove(steam, &tools[0]).is_err());
+    let config = |default: &str| {
+        let names = [
+            "InstallConfigStore",
+            "Software",
+            "Valve",
+            "Steam",
+            "CompatToolMapping",
+        ];
+        let game = |app: &str, tool: &str| format!("\"{app}\"\n{{\n\"name\"\t\"{tool}\"\n}}\n");
+        let text = format!(
+            "{}{}{}{}",
+            names.map(|name| format!("\"{name}\"\n{{\n")).concat(),
+            game("0", default),
+            game("620", &versions[0].id),
+            "}\n".repeat(names.len())
+        );
+        fs::create_dir_all(steam.join("config")).unwrap();
+        fs::write(steam.join("config/config.vdf"), text).unwrap();
+    };
+    config(&versions[0].id);
+    assert!(
+        proton_files::remove(steam, &tools[0])
+            .unwrap_err()
+            .contains("default")
+    );
+    assert_eq!(inside().len(), 1);
+    config("proton_11");
+    let outside = proton::Tool {
+        folder: Some(steam.join("config")),
+        ..tools[0].clone()
+    };
+    assert!(proton_files::remove(steam, &outside).is_err());
+    assert!(steam.join("config/config.vdf").is_file());
+    proton_files::remove(steam, &tools[0]).unwrap();
+    assert!(inside().is_empty());
+    let choice = proton::read(steam, "620").unwrap();
+    assert_eq!(
+        (choice.game, choice.default.as_deref()),
+        (None, Some("proton_11"))
+    );
+
+    // Of a link, only the link goes away
+    let real = steam.join("real");
+    fs::create_dir(&real).unwrap();
+    let text = "\"compatibilitytools\" { \"compat_tools\" { \"mine\" { } } }";
+    fs::write(real.join("compatibilitytool.vdf"), text).unwrap();
+    std::os::unix::fs::symlink(&real, folder.join("mine")).unwrap();
+    let tools = proton::installed(steam, &[]);
+    proton_files::remove(steam, &tools[0]).unwrap();
+    assert!(inside().is_empty() && real.join("compatibilitytool.vdf").is_file());
 }

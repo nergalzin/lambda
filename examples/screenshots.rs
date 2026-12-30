@@ -57,7 +57,9 @@ fn main() {
         protondb_reports: format!("{}/reports", server.address),
         sgdb: nowhere.clone(),
         releases: nowhere.clone(),
-        downloads: nowhere,
+        downloads: nowhere.clone(),
+        ge_proton: nowhere.clone(),
+        ge_downloads: nowhere,
         cache: root.join("cache"),
     };
     lambda::fonts::load(&root.join("cache"));
@@ -110,7 +112,7 @@ fn main() {
     act("win.protondb", Some("steam_9000003"));
     pump(1500);
     shot("reports");
-    act("win.protondb-back", None);
+    act("win.back-to-library", None);
     let guide = ui.show_guide();
     shot("guide");
     guide.dialog.force_close();

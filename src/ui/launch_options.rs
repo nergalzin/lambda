@@ -163,8 +163,8 @@ impl MainWindow {
         }
     }
 
-    /// The page of the reports is in the place of the library.
-    pub(super) fn in_reports(&self) -> bool {
-        self.pages.visible_child_name().as_deref() == Some("protondb")
+    /// The reports or the versions of Proton are in the place of the library.
+    pub(super) fn in_other_page(&self) -> bool {
+        self.pages.visible_child_name().as_deref() != Some("library")
     }
 }

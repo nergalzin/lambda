@@ -68,6 +68,8 @@ impl Server {
             sgdb: format!("{}/sgdb", self.address),
             releases: format!("{}/releases/latest", self.address),
             downloads: format!("{}/files/", self.address),
+            ge_proton: format!("{}/ge", self.address),
+            ge_downloads: format!("{}/ge-files/", self.address),
             cache: cache.into(),
         }
     }

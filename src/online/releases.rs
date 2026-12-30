@@ -9,7 +9,8 @@ use serde::Deserialize;
 
 use super::{Failure, Services, agent, get_json};
 
-const LARGEST: u64 = 500 * 1024 * 1024;
+/// A version of Proton has about 600 MB
+const LARGEST: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
@@ -60,10 +61,11 @@ pub fn is_newer(version: &str, than: &str) -> bool {
     matches!((numbers(version), numbers(than)), (Some(new), Some(old)) if new > old)
 }
 
-/// Download a file and check that it is the one that was published. `progress` gets a number from
+/// Download a file, whose address has to start with `from`, and check that it is the one that was
+/// published. `progress` gets a number from
 /// 0 to 1, and stops the download by returning `false`. Blocks.
 pub fn download(
-    services: &Services,
+    from: &str,
     file: &File,
     path: &Path,
     progress: impl Fn(f64) -> bool,
@@ -76,13 +78,13 @@ pub fn download(
     else {
         return fail("the file cannot be checked");
     };
-    if !file.url.starts_with(&services.downloads) || file.size > LARGEST {
+    if !file.url.starts_with(from) || file.size > LARGEST {
         return fail("the file is not where it should be");
     }
     let mut response = agent(!file.url.starts_with("http://127.0.0.1:"))
         .get(&file.url)
         .config()
-        .timeout_global(Some(Duration::from_secs(60 * 60)))
+        .timeout_global(Some(Duration::from_secs(3 * 60 * 60)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .build()
         .call()

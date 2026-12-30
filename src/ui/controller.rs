@@ -140,7 +140,7 @@ impl MainWindow {
                 }
             }
             // The rest is about the pages, not about what is open over them
-            _ if !self.in_a_page() || self.in_reports() => {}
+            _ if !self.in_a_page() || self.in_other_page() => {}
             Action::Search => self.set_searching(!self.top.is_searching()),
             Action::PreviousSource => self.step_source(-1),
             Action::NextSource => self.step_source(1),
@@ -203,8 +203,12 @@ impl MainWindow {
             dialog.child_focus(direction);
             return;
         }
-        if self.in_reports() {
-            self.protondb_page.move_focus(direction);
+        if self.in_other_page() {
+            match self.pages.visible_child_name().as_deref() {
+                Some("proton") => move_in_order(&self.proton_page.widget, direction),
+                Some("proton-games") => move_in_order(&self.proton_games.widget, direction),
+                _ => self.protondb_page.move_focus(direction),
+            }
             return;
         }
         if self.in_games() {
@@ -344,8 +348,8 @@ impl MainWindow {
             if !preferences.is_some_and(|preferences| preferences.pop_subpage()) {
                 dialog.close();
             }
-        } else if self.in_reports() {
-            self.back_to_library();
+        } else if self.in_other_page() {
+            self.leave_page();
         } else if self.top.is_searching() {
             self.set_searching(false);
         } else if self.top.tabs.selected() == Shown::Hidden {
@@ -448,6 +452,7 @@ impl MainWindow {
             move |_| this.update_hints()
         ));
         self.connect_keys();
+        self.connect_proton_games();
         self.update_hints();
     }
 
@@ -532,8 +537,8 @@ impl MainWindow {
         if self.window.visible_dialog().is_some() {
             return Context::Dialog;
         }
-        if self.in_reports() {
-            return Context::Reports;
+        if self.in_other_page() {
+            return Context::Page;
         }
         let on_game = self.in_games();
         if self.top.is_searching() {
@@ -543,5 +548,20 @@ impl MainWindow {
         } else {
             Context::Library { on_game }
         }
+    }
+}
+
+/// Every button of a page, in the order they are read.
+fn move_in_order(page: &adw::ToolbarView, direction: gtk::DirectionType) {
+    let direction = match direction {
+        gtk::DirectionType::Up | gtk::DirectionType::Left => gtk::DirectionType::TabBackward,
+        _ => gtk::DirectionType::TabForward,
+    };
+    // At the ends it stays where it is
+    let focus = page.root().and_then(|root| root.focus());
+    if !page.child_focus(direction)
+        && let Some(focus) = focus
+    {
+        focus.grab_focus();
     }
 }

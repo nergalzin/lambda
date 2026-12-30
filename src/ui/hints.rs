@@ -55,10 +55,17 @@ impl Pad {
 pub enum Context {
     Menu,
     Dialog,
-    Reports,
-    Library { on_game: bool },
-    Hidden { on_game: bool },
-    Search { on_game: bool },
+    /// The reports, or the versions of Proton
+    Page,
+    Library {
+        on_game: bool,
+    },
+    Hidden {
+        on_game: bool,
+    },
+    Search {
+        on_game: bool,
+    },
 }
 
 pub type Hint = (&'static [Pad], &'static str);
@@ -72,7 +79,7 @@ pub fn hints(context: Context) -> Vec<Hint> {
     let search: Hint = (&[Pad::North], "Search");
     match context {
         Context::Menu | Context::Dialog => vec![accept(false), back("Close")],
-        Context::Reports => vec![accept(false), back("Back")],
+        Context::Page => vec![accept(false), back("Back")],
         Context::Library { on_game } => {
             let mut hints = vec![accept(on_game)];
             hints.extend(on_game.then_some(MENU));

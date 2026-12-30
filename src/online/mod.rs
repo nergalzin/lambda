@@ -1,6 +1,7 @@
 //! What is asked to the internet. Every service is off until the user turns it on, and nothing
 //! outside of this folder uses the network.
 
+pub mod ge_proton;
 pub mod protondb;
 pub mod protondb_reports;
 pub mod releases;
@@ -35,6 +36,8 @@ pub struct OnlineSettings {
     /// Before the cover of the launcher.
     pub sgdb_prefer: bool,
     pub sgdb_animated: bool,
+    /// Look for versions of GE-Proton.
+    pub ge_proton: bool,
 }
 
 impl OnlineSettings {
@@ -54,6 +57,9 @@ pub struct Services {
     pub releases: String,
     /// The files of every version start with this
     pub downloads: String,
+    /// The versions of GE-Proton, and what their files start with
+    pub ge_proton: String,
+    pub ge_downloads: String,
     /// The folder of the answers that are kept.
     pub cache: PathBuf,
 }
@@ -67,6 +73,11 @@ impl Services {
             sgdb: "https://www.steamgriddb.com/api/v2".into(),
             releases: "https://api.github.com/repos/nergalzin/lambda/releases/latest".into(),
             downloads: "https://github.com/nergalzin/lambda/releases/download/".into(),
+            ge_proton:
+                "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases?per_page=30"
+                    .into(),
+            ge_downloads: "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
+                .into(),
             cache: glib::user_cache_dir().join("lambda"),
         }
     }

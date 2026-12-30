@@ -51,7 +51,7 @@ impl ProtonDbPage {
         let back = gtk::Button::builder()
             .icon_name("go-previous-symbolic")
             .tooltip_text("Back")
-            .action_name("win.protondb-back")
+            .action_name("win.back-to-library")
             .build();
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         header.pack_start(&back);
@@ -114,7 +114,7 @@ impl ProtonDbPage {
                 if key != gdk::Key::Escape {
                     return glib::Propagation::Proceed;
                 }
-                let _ = widget.activate_action("win.protondb-back", None);
+                let _ = widget.activate_action("win.back-to-library", None);
                 glib::Propagation::Stop
             }
         ));

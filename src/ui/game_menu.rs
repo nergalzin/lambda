@@ -4,6 +4,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::game::Game;
+use crate::heroic_proton::heroic_id;
 use crate::online::steam_id;
 use crate::platform::badge;
 
@@ -91,7 +92,7 @@ pub fn game_menu(game: &Game, in_page: InPage) -> gtk::Popover {
             &id,
         ));
     }
-    if steam_id(game).is_some() {
+    if steam_id(game).is_some() || heroic_id(game).is_some() {
         main.append(&action("proton-symbolic", "Proton…", "win.proton", &id));
     }
     if let Some(badge) = badge(game).filter(|_| !in_page.client) {
@@ -172,6 +173,52 @@ fn add_keys(menu: &gtk::Popover) {
     menu.add_controller(keys);
 }
 
+/// The same menu with a list to choose from. `choose` gets the position.
+pub(super) fn choices(
+    options: &[String],
+    current: Option<usize>,
+    choose: impl Fn(usize) + 'static,
+) -> gtk::Popover {
+    let menu = gtk::Popover::builder()
+        .has_arrow(false)
+        .css_classes(["background", CLASS])
+        .accessible_role(gtk::AccessibleRole::Menu)
+        .build();
+    let choose = std::rc::Rc::new(choose);
+    let list = column();
+    for (position, text) in options.iter().enumerate() {
+        let row = row(Some("object-select-symbolic"), text);
+        if current != Some(position)
+            && let Some(mark) = row.child().and_then(|content| content.first_child())
+        {
+            // It keeps its place
+            mark.set_opacity(0.0);
+        }
+        row.connect_clicked(glib::clone!(
+            #[weak]
+            menu,
+            #[strong]
+            choose,
+            move |_| {
+                menu.popdown();
+                choose(position);
+            }
+        ));
+        list.append(&row);
+    }
+    let pages = gtk::Stack::new();
+    pages.add_named(&list, Some(MAIN));
+    let scrolled = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(420)
+        .child(&pages)
+        .build();
+    menu.set_child(Some(&scrolled));
+    add_keys(&menu);
+    menu
+}
+
 /// The texts of the page that is shown.
 pub fn texts(menu: &gtk::Popover) -> Vec<String> {
     let text = |row: gtk::Button| {
@@ -242,7 +289,12 @@ fn show_page(menu: &gtk::Popover, name: &str) {
 }
 
 fn pages(menu: &gtk::Popover) -> Option<gtk::Stack> {
-    menu.child().and_downcast()
+    let child = menu.child()?;
+    let scrolled = child.downcast_ref::<gtk::ScrolledWindow>();
+    match scrolled.and_then(|scrolled| scrolled.child()) {
+        Some(view) => view.first_child().and_downcast(),
+        None => child.downcast().ok(),
+    }
 }
 
 fn rows(menu: &gtk::Popover) -> Vec<gtk::Button> {

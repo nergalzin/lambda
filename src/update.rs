@@ -89,9 +89,11 @@ impl Install {
     ) -> Result<(), String> {
         let text = |error: io::Error| error.to_string();
         let download = |file: &File, path: &Path| {
-            releases::download(services, file, path, &progress).map_err(|failure| match failure {
-                crate::online::Failure::Later(text) => text,
-                other => format!("{other:?}"),
+            releases::download(&services.downloads, file, path, &progress).map_err(|failure| {
+                match failure {
+                    crate::online::Failure::Later(text) => text,
+                    other => format!("{other:?}"),
+                }
             })
         };
         let missing = "this version has no file for your computer";
