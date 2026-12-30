@@ -156,15 +156,26 @@ impl MainWindow {
 
     /// `next` is what the user has to do there.
     pub(super) fn open_steam_properties(&self, id: &str, next: &str) {
-        let command = format!("xdg-open steam://gameproperties/{id}");
-        match launch::run(&command, &glib::home_dir()) {
+        self.open_in_steam(&format!("steam://gameproperties/{id}"), next);
+    }
+
+    /// Open one of the addresses of Steam, which starts it, and say what to do there. Returns
+    /// whether it could.
+    pub(super) fn open_in_steam(&self, address: &str, next: &str) -> bool {
+        let result = (self.open_address.get())(address);
+        match &result {
             Ok(()) => self.toast(next),
             Err(error) => self.toast(&format!("Couldn't open Steam: {error}")),
         }
+        result.is_ok()
     }
 
     /// The reports or the versions of Proton are in the place of the library.
     pub(super) fn in_other_page(&self) -> bool {
         self.pages.visible_child_name().as_deref() != Some("library")
     }
+}
+
+pub(super) fn open_address(address: &str) -> std::io::Result<()> {
+    launch::run(&format!("xdg-open {address}"), &glib::home_dir())
 }

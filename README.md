@@ -218,10 +218,13 @@ it, by launcher.
 - **Install** downloads about 600 MB, checks that the file is the one that was published, and puts it in
   `compatibilitytools.d`. You can go on using Lambda meanwhile. If Steam is open, restart it to see the
   new version.
+- **The ones of Valve** can only be downloaded by Steam. Install opens Steam, if it is closed, and its
+  window to confirm. The progress is then shown here, as far as Steam writes it in its files. Remove…
+  also asks in Steam.
 - The versions whose author says not to use them have a warning, and no Install button.
 - **Remove…** is for the versions in the folder of Steam, while Steam is closed, and Heroic too if its
   games use it. Those games go back to the default of their launcher. A version that is the default can't
-  be removed, and the ones of Valve and of the system are managed by Steam and by your system.
+  be removed, and the ones of the system are managed by your system.
 
 ## Favorites and collections
 

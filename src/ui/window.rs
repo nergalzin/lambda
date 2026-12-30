@@ -70,6 +70,7 @@ pub struct MainWindow {
     /// The tests have their own
     pub is_steam_running: Cell<fn() -> bool>,
     pub is_heroic_running: Cell<fn() -> bool>,
+    pub open_address: Cell<fn(&str) -> std::io::Result<()>>,
     pub top: Top,
     pub hero: Rc<Hero>,
     pub games: Rc<Games>,
@@ -205,6 +206,7 @@ impl MainWindow {
             protondb_page,
             proton_page,
             proton_games,
+            open_address: Cell::new(crate::ui::launch_options::open_address),
             is_heroic_running: Cell::new(heroic_proton::is_running),
             is_steam_running: Cell::new(launch_options::is_steam_running),
             top,

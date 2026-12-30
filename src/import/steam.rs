@@ -65,12 +65,17 @@ pub(crate) fn libraries(root: &Path) -> Vec<PathBuf> {
     values(&text, "path").map(PathBuf::from).collect()
 }
 
+/// A value of the file Steam keeps for each app of a library.
+pub(crate) fn app_value(library: &Path, app: &str, key: &str) -> Option<String> {
+    let path = library.join(format!("steamapps/appmanifest_{app}.acf"));
+    let text = String::from_utf8_lossy(&fs::read(path).ok()?).into_owned();
+    values(&text, key).next()
+}
+
 /// The folder of an app of this library.
 pub(crate) fn folder(library: &Path, app: &str) -> Option<PathBuf> {
-    let apps = library.join("steamapps");
-    let text = fs::read_to_string(apps.join(format!("appmanifest_{app}.acf"))).ok()?;
-    let name = values(&text, "installdir").next()?;
-    (!name.is_empty()).then(|| apps.join("common").join(name))
+    let name = app_value(library, app, "installdir")?;
+    (!name.is_empty()).then(|| library.join("steamapps/common").join(name))
 }
 
 struct Manifest {

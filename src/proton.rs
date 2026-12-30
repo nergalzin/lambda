@@ -73,8 +73,9 @@ pub fn installed(steam: &Path, system: &[PathBuf]) -> Vec<Tool> {
     tools.sort_by(|a, b| a.origin.cmp(&b.origin).then(natural(&b.name, &a.name)));
     let libraries = steam::libraries(steam);
     for (app, id, name) in VALVE {
-        let manifest = format!("steamapps/appmanifest_{app}.acf");
-        let library = libraries.iter().find(|path| path.join(&manifest).is_file());
+        let library = libraries
+            .iter()
+            .find(|library| app_state(library, app) == Some(AppState::Installed));
         if let Some(library) = library {
             tools.push(Tool {
                 id: id.into(),
@@ -87,6 +88,72 @@ pub fn installed(steam: &Path, system: &[PathBuf]) -> Vec<Tool> {
     let mut seen = std::collections::HashSet::new();
     tools.retain(|tool| seen.insert(tool.id.clone()));
     tools
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AppState {
+    Installed,
+    /// From 0 to 1, when Steam says it
+    Installing(Option<f64>),
+}
+
+/// The file of an app is there since its download starts.
+fn app_state(library: &Path, app: &str) -> Option<AppState> {
+    const FULLY_INSTALLED: u64 = 4;
+    let number = |key| -> Option<u64> { steam::app_value(library, app, key)?.parse().ok() };
+    if number("StateFlags")? & FULLY_INSTALLED != 0 {
+        return Some(AppState::Installed);
+    }
+    let sum = |a, b| {
+        number(a)
+            .unwrap_or(0)
+            .saturating_add(number(b).unwrap_or(0))
+    };
+    let done = sum("BytesDownloaded", "BytesStaged");
+    let all = sum("BytesToDownload", "BytesToStage");
+    let part = (done > 0 && all > 0).then(|| (done as f64 / all as f64).min(1.0));
+    Some(AppState::Installing(part))
+}
+
+/// A version of Valve that is not in this computer yet. Only Steam can download it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Missing {
+    pub app: &'static str,
+    pub name: &'static str,
+    /// Steam is on it, with how much is done, from 0 to 1, when it says so
+    pub installing: Option<Option<f64>>,
+}
+
+/// The newest first.
+pub fn missing(steam: &Path) -> Vec<Missing> {
+    let libraries = steam::libraries(steam);
+    let state = |app| {
+        let states = libraries
+            .iter()
+            .filter_map(|library| app_state(library, app));
+        states.max_by_key(|state| *state == AppState::Installed)
+    };
+    VALVE
+        .into_iter()
+        .filter_map(|(app, _, name)| {
+            let installing = match state(app) {
+                Some(AppState::Installed) => return None,
+                Some(AppState::Installing(part)) => Some(part),
+                None => None,
+            };
+            Some(Missing {
+                app,
+                name,
+                installing,
+            })
+        })
+        .collect()
+}
+
+/// How Steam calls a version of Valve in its library.
+pub fn valve_app(id: &str) -> Option<&'static str> {
+    let known = VALVE.iter().find(|(_, valve, _)| *valve == id);
+    known.map(|(app, ..)| *app)
 }
 
 /// The name of a version that may not be installed.
@@ -552,7 +619,20 @@ mod tests {
         fs::write(own.join("LICENSE"), "text").unwrap();
         let library = root.path().join("disk");
         fs::create_dir_all(library.join("steamapps")).unwrap();
-        fs::write(library.join("steamapps/appmanifest_4628710.acf"), "").unwrap();
+        let state = |app: &str, text: &str| {
+            let path = library.join(format!("steamapps/appmanifest_{app}.acf"));
+            fs::write(path, format!("\"AppState\"\n{{\n{text}\n}}")).unwrap();
+        };
+        state("4628710", "\"StateFlags\" \"6\"");
+        // Being downloaded: not to be used yet
+        state(
+            "3658110",
+            "\"StateFlags\" \"1026\"\n\"BytesToDownload\" \"100\"\n\"BytesDownloaded\" \"50\"\n\"BytesToStage\" \"300\"\n\"BytesStaged\" \"50\"",
+        );
+        state(
+            "2805730",
+            "\"StateFlags\" \"1026\"\n\"BytesToDownload\" \"0\"",
+        );
         fs::create_dir_all(steam.join("steamapps")).unwrap();
         fs::write(
             steam.join("steamapps/libraryfolders.vdf"),
@@ -560,6 +640,12 @@ mod tests {
         )
         .unwrap();
 
+        let missing = missing(&steam);
+        let find = |app| missing.iter().find(|one| one.app == app);
+        assert_eq!(find("4628710"), None);
+        assert_eq!(find("3658110").unwrap().installing, Some(Some(0.25)));
+        assert_eq!(find("2805730").unwrap().installing, Some(None));
+        assert_eq!(find("1493710").unwrap().installing, None);
         let tools = installed(&steam, std::slice::from_ref(&system));
         let names: Vec<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(

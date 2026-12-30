@@ -1,7 +1,7 @@
 //! The versions of Proton in this computer, and the ones of GE-Proton that can be downloaded.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +14,7 @@ use crate::dates;
 use crate::heroic_proton;
 use crate::online::Failure;
 use crate::online::ge_proton::{self, Version};
-use crate::proton::{self, Origin, Tool};
+use crate::proton::{self, Missing, Origin, Tool};
 use crate::proton_files::{self, Step};
 use crate::ui::item::GameItem;
 use crate::ui::proton_games::{Launcher, launcher_of};
@@ -24,6 +24,9 @@ use crate::ui::window::MainWindow;
 const FRESH: Duration = Duration::from_secs(10 * 60);
 const FEW: usize = 6;
 const NAMES: usize = 3;
+const VALVE: usize = 3;
+/// How often the files of Steam are read while the page is open
+const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 type Versions = Result<Vec<Version>, Failure>;
 
@@ -74,6 +77,14 @@ pub struct ProtonPage {
     /// Opened from the page with the games, which is then where Back goes
     pub(super) from_games: Cell<bool>,
     show_all: Cell<bool>,
+    show_all_valve: Cell<bool>,
+    /// The versions of Valve that are not here, as they are shown
+    missing: RefCell<Vec<Missing>>,
+    /// The ones Steam is installing
+    bars: RefCell<Vec<(&'static str, gtk::ProgressBar, gtk::Label)>>,
+    /// The ones that were asked to Steam, which asks the user
+    asked: RefCell<HashSet<&'static str>>,
+    watching: Cell<bool>,
     versions: RefCell<Option<(Instant, Versions)>>,
     download: RefCell<Option<Rc<Download>>>,
 }
@@ -144,6 +155,11 @@ impl ProtonPage {
             generation: Cell::default(),
             from_games: Cell::default(),
             show_all: Cell::default(),
+            show_all_valve: Cell::default(),
+            missing: RefCell::default(),
+            bars: RefCell::default(),
+            asked: RefCell::default(),
+            watching: Cell::default(),
             versions: RefCell::default(),
             download: RefCell::default(),
         })
@@ -177,12 +193,15 @@ impl ProtonPage {
 impl MainWindow {
     pub fn show_proton_versions(self: &Rc<Self>) {
         self.proton_page.show_all.set(false);
+        self.proton_page.show_all_valve.set(false);
+        self.proton_page.asked.take();
         let from_games = self.pages.visible_child_name().as_deref() == Some("proton-games");
         self.proton_page.from_games.set(from_games);
         self.pages.set_visible_child_name("proton");
         self.proton_page.back.grab_focus();
         self.update_hints();
         self.load_proton_versions(true);
+        self.watch_steam();
     }
 
     pub(super) fn refresh_proton_versions(self: &Rc<Self>) {
@@ -245,7 +264,9 @@ impl MainWindow {
                             tool,
                         }
                     };
-                    tools.into_iter().map(about).collect::<Vec<_>>()
+                    let missing = proton::missing(&steam);
+                    let installed = tools.into_iter().map(about).collect::<Vec<_>>();
+                    (installed, missing)
                 })
             })
             .await
@@ -271,7 +292,7 @@ impl MainWindow {
         });
     }
 
-    fn fill_proton_page(self: &Rc<Self>, installed: Option<Vec<Installed>>) {
+    fn fill_proton_page(self: &Rc<Self>, found: Option<(Vec<Installed>, Vec<Missing>)>) {
         let page = &self.proton_page;
         let had_focus = self.pages.visible_child_name().as_deref() == Some("proton")
             && self.window.visible_dialog().is_none();
@@ -279,7 +300,7 @@ impl MainWindow {
             page.cards.remove(&child);
         }
         page.pages.set_visible_child_name("versions");
-        let Some(installed) = installed else {
+        let Some((installed, missing)) = found else {
             page.about.set_label("The library of Steam was not found.");
             return;
         };
@@ -318,6 +339,7 @@ impl MainWindow {
         for one in &installed {
             page.add(&self.installed_card(one, &names));
         }
+        self.add_missing(missing);
         page.add(&label("GE-Proton", &["heading", "group"]));
         if !is_online {
             let turn_on = button("Turn On");
@@ -431,6 +453,19 @@ impl MainWindow {
             ));
             buttons.push(remove.upcast());
         }
+        let app = proton::valve_app(&one.tool.id).filter(|_| one.tool.origin == Origin::Valve);
+        if let Some(app) = app.filter(|_| !one.is_default && !one.is_heroic_default) {
+            let remove = button("Remove…");
+            remove.connect_clicked(glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_| {
+                    let address = format!("steam://uninstall/{app}");
+                    this.open_in_steam(&address, "Confirm it in the window of Steam");
+                }
+            ));
+            buttons.push(remove.upcast());
+        }
         let card = card(&one.tool.name, &[&facts], &buttons);
         if let Some(text) = card.first_child().and_downcast::<gtk::Box>() {
             for (launcher, users) in used {
@@ -443,6 +478,134 @@ impl MainWindow {
             }
         }
         card
+    }
+
+    /// The versions of Valve that can be installed. Steam does it, after asking the user.
+    fn add_missing(self: &Rc<Self>, missing: Vec<Missing>) {
+        let page = &self.proton_page;
+        page.bars.take();
+        let all = page.show_all_valve.get();
+        if !missing.is_empty() {
+            page.add(&label("Valve, through Steam", &["heading", "group"]));
+        }
+        let mut hidden = false;
+        for (position, one) in missing.iter().enumerate() {
+            if one.installing.is_none() && !all && position >= VALVE {
+                hidden = true;
+                continue;
+            }
+            page.add(&self.missing_card(one));
+        }
+        if hidden {
+            let more = button("Show More");
+            more.set_halign(gtk::Align::Center);
+            more.connect_clicked(glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_| {
+                    this.proton_page.show_all_valve.set(true);
+                    this.load_proton_versions(false);
+                }
+            ));
+            page.add(&more);
+        }
+        page.missing.replace(missing);
+    }
+
+    fn missing_card(self: &Rc<Self>, one: &Missing) -> gtk::Box {
+        let page = &self.proton_page;
+        let (app, name) = (one.app, one.name);
+        if let Some(part) = one.installing {
+            page.asked.borrow_mut().remove(app);
+            let card = card(name, &[], &[]);
+            let text = label("", &["details"]);
+            let bar = gtk::ProgressBar::builder().margin_top(6).build();
+            sync_steam_download(&bar, &text, part);
+            if let Some(place) = card.first_child().and_downcast::<gtk::Box>() {
+                place.append(&text);
+                place.append(&bar);
+            }
+            page.bars.borrow_mut().push((app, bar, text));
+            return card;
+        }
+        let install = button("Install");
+        let was_asked = page.asked.borrow().contains(app);
+        let card = card(
+            name,
+            &[if was_asked {
+                WAITING
+            } else {
+                "Downloaded and updated by Steam"
+            }],
+            &[install.clone().upcast()],
+        );
+        let details = card.first_child().and_then(|text| text.last_child());
+        install.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| {
+                let address = format!("steam://install/{app}");
+                if this.open_in_steam(&address, "Confirm it in the window of Steam") {
+                    this.proton_page.asked.borrow_mut().insert(app);
+                    if let Some(details) = details.and_downcast_ref::<gtk::Label>() {
+                        details.set_label(WAITING);
+                    }
+                }
+            }
+        ));
+        card
+    }
+
+    /// Follow what Steam does, while the page is open.
+    fn watch_steam(self: &Rc<Self>) {
+        if self.proton_page.watching.replace(true) {
+            return;
+        }
+        let this = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            loop {
+                glib::timeout_future(LOOK_EVERY).await;
+                let Some(steam) = this.upgrade().and_then(|this| {
+                    let is_here = this.pages.visible_child_name().as_deref() == Some("proton");
+                    this.proton_page.watching.set(is_here);
+                    // Without Steam there was nothing to follow
+                    is_here.then(|| this.steam_folder())
+                }) else {
+                    return;
+                };
+                let Some(steam) = steam else {
+                    continue;
+                };
+                let now = gio::spawn_blocking(move || proton::missing(&steam)).await;
+                if let (Some(this), Ok(now)) = (this.upgrade(), now) {
+                    this.follow_steam(now);
+                }
+            }
+        });
+    }
+
+    fn follow_steam(self: &Rc<Self>, now: Vec<Missing>) {
+        let page = &self.proton_page;
+        // A question is open, or the list is being read
+        if page.is_loading() || self.window.visible_dialog().is_some() {
+            return;
+        }
+        let place = |list: &[Missing]| -> Vec<_> {
+            let places = list.iter();
+            places
+                .map(|one| (one.app, one.installing.is_some()))
+                .collect()
+        };
+        let is_same = place(&page.missing.borrow()) == place(&now);
+        if !is_same {
+            self.load_proton_versions(false);
+            return;
+        }
+        for (app, bar, text) in &*page.bars.borrow() {
+            let part = now.iter().find(|one| one.app == *app);
+            sync_steam_download(bar, text, part.and_then(|one| one.installing).flatten());
+        }
+        page.missing.replace(now);
     }
 
     fn version_card(self: &Rc<Self>, version: &Version) -> gtk::Box {
@@ -642,6 +805,17 @@ impl MainWindow {
             this.load_proton_versions(false);
         });
     }
+}
+
+const WAITING: &str = "Confirm it in the window of Steam. It continues here";
+
+fn sync_steam_download(bar: &gtk::ProgressBar, text: &gtk::Label, part: Option<f64>) {
+    bar.set_visible(part.is_some());
+    bar.set_fraction(part.unwrap_or(0.0));
+    text.set_label(&match part {
+        Some(part) => format!("Steam is installing it… {:.0}%", part * 100.0),
+        None => "Steam is installing it…".into(),
+    });
 }
 
 /// "One, Two and 3 more". Games that are not in the library have no name here.

@@ -1635,6 +1635,37 @@ fn proton_versions(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     assert!(has("Its author says not to use this one"));
     assert!(button("GE-Proton11-29", "Install").is_none());
 
+    // The ones of Valve, which Steam installs
+    static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let opened = || std::mem::take(&mut *OPENED.lock().unwrap());
+    ui.open_address.set(|address| {
+        OPENED.lock().unwrap().push(address.into());
+        Ok(())
+    });
+    assert!(button("Proton 9.0", "Install").is_none(), "only the newest");
+    button("Proton Hotfix", "Install").unwrap().emit_clicked();
+    assert_eq!(opened(), ["steam://install/2180100"]);
+    let manifest = steam.join("steamapps/appmanifest_2180100.acf");
+    let state = |flags: u32, done: u32| {
+        let text = format!(
+            "\"AppState\"\n{{\n\"StateFlags\" \"{flags}\"\n\"installdir\" \"Proton Hotfix\"\n\"BytesToDownload\" \"100\"\n\"BytesDownloaded\" \"{done}\"\n}}\n"
+        );
+        fs::write(&manifest, text).unwrap();
+    };
+    state(1026, 0);
+    wait("Steam to start", || has("Steam is installing it…"));
+    assert!(button("Proton Hotfix", "Install").is_none());
+    state(1026, 40);
+    wait("the progress", || has("Steam is installing it… 40%"));
+    pump(300);
+    shot(ui, "versions-valve");
+    state(4, 100);
+    wait("the end", || button("Proton Hotfix", "Remove…").is_some());
+    button("Proton Hotfix", "Remove…").unwrap().emit_clicked();
+    assert_eq!(opened(), ["steam://uninstall/2180100"]);
+    fs::remove_file(&manifest).unwrap();
+    wait("it to go", || button("Proton Hotfix", "Install").is_some());
+
     // The answer is kept for a while
     action(ui, "back-to-library", None);
     action(ui, "proton-versions", None);
