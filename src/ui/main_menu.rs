@@ -8,6 +8,7 @@ use crate::settings::{Layout, MainMenu};
 use crate::update::VERSION;
 
 const COLUMNS: usize = 3;
+const QUIT: &str = "quit";
 
 /// It is made each time it opens. Layouts and orders are changed with the menu open, and the rest
 /// closes it.
@@ -35,6 +36,9 @@ pub fn main_menu(style: MainMenu, sort: SortMode, shows_hidden: bool) -> gtk::Po
         "preferences",
     );
     add_end(&preferences, &note("Ctrl+,"));
+    let quit = row(&menu, "application-exit-symbolic", "Quit Lambda", "quit");
+    add_end(&quit, &note("Ctrl+Q"));
+    quit.set_widget_name(QUIT);
 
     match style {
         MainMenu::Panel => {
@@ -56,6 +60,7 @@ pub fn main_menu(style: MainMenu, sort: SortMode, shows_hidden: bool) -> gtk::Po
             list.append(&hidden);
             list.append(&proton);
             list.append(&preferences);
+            list.append(&quit);
             list.append(&separator());
             let foot = gtk::Box::builder().css_classes(["foot"]).build();
             let version = note(&format!("Lambda {VERSION}"));
@@ -113,10 +118,24 @@ pub fn main_menu(style: MainMenu, sort: SortMode, shows_hidden: bool) -> gtk::Po
                 "check-updates",
             ));
             list.append(&row(&menu, "help-about-symbolic", "About Lambda", "about"));
+            list.append(&separator());
+            list.append(&quit);
         }
     }
     menu.set_child(Some(&list));
     menu
+}
+
+/// The focus goes to the button that closes Lambda.
+pub fn focus_quit(menu: &gtk::Popover) {
+    let mut child = menu.child().and_then(|list| list.first_child());
+    while let Some(widget) = child {
+        if widget.widget_name() == QUIT {
+            widget.grab_focus();
+            return;
+        }
+        child = widget.next_sibling();
+    }
 }
 
 fn label_of(mode: SortMode) -> &'static str {

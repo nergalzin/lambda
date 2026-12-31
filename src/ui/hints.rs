@@ -94,6 +94,7 @@ pub fn hints(context: Context) -> Vec<Hint> {
             let mut hints = vec![accept(on_game)];
             hints.extend(on_game.then_some(MENU));
             hints.extend([search, SOURCES, MAIN_MENU]);
+            hints.extend(on_game.then_some(back("Quit")));
             hints
         }
         Context::Hidden { on_game: true } => vec![accept(true), MENU, search, back("Back")],

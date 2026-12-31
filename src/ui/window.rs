@@ -520,6 +520,11 @@ impl MainWindow {
             simple("preferences", |this| {
                 this.preferences();
             }),
+            simple("quit", |this| {
+                // Not from inside the action of a widget that goes away with the window
+                let window = this.window.clone();
+                glib::idle_add_local_once(move || window.close());
+            }),
             simple("about", |this| about_dialog().present(Some(&this.window))),
         ]);
         for (action, keys) in [

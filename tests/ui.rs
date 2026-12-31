@@ -1755,8 +1755,12 @@ fn proton_versions(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     // Left and right never leave the line, but for the header bar at the ends of the first one
     press(Button::DPadRight);
     assert!(page.refresh.has_focus(), "{:?}", focus(ui));
-    press(Button::DPadRight);
-    assert!(page.refresh.has_focus());
+    // The buttons of the window are after it
+    let on_close = || focus(ui).is_some_and(|focus| focus.has_css_class("close"));
+    for _ in 0..3 {
+        press(Button::DPadRight);
+    }
+    assert!(on_close(), "{:?}", focus(ui));
     press(Button::DPadDown);
     assert!(available.has_focus(), "{:?}", focus(ui));
     press(Button::DPadLeft);
@@ -2086,7 +2090,8 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
             "Square Game Menu",
             "Triangle Search",
             "L1 R1 Sources",
-            "OPTIONS Main Menu"
+            "OPTIONS Main Menu",
+            "Circle Quit"
         ]
     );
     assert_eq!(ui.hero.title.label(), games[1]);
@@ -2240,7 +2245,9 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     wait("the main menu", || legend().len() == 2);
     press(Button::East);
     wait("the main menu to close", || legend().len() > 2);
-    press(Button::East);
+    if !in_games(ui) {
+        press(Button::East);
+    }
     assert!(in_games(ui));
     for style in [MainMenu::Panel, MainMenu::Compact] {
         let dialog = ui.preferences();
@@ -2289,6 +2296,38 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
         assert_eq!(Settings::load(root.join("settings.json")).sort, "z-a");
         assert!(menu.is_visible() && in_menu());
         find("Last Played").emit_clicked();
+        // From the games, Back leads to the way out, and back again
+        press(Button::East);
+        wait("the menu to close", || !menu.is_visible());
+        ui.games.grab_focus();
+        pump(100);
+        for _ in 0..2 {
+            press(Button::East);
+            pump(300);
+            assert!(in_menu_now(ui), "{:?}", focus(ui));
+            let quit = labels(&focus(ui).unwrap());
+            assert!(quit.iter().any(|label| label == "Quit Lambda"), "{quit:?}");
+            shot(ui, &format!("quit-{style:?}"));
+            press(Button::East);
+            pump(300);
+            assert!(!in_menu_now(ui));
+            ui.games.grab_focus();
+            pump(100);
+        }
+        press(Button::Start);
+        pump(300);
+        let menu = ui.top.menu.popover().unwrap();
+        let find = |text: &str| {
+            let buttons = descendants::<gtk::Button>(menu.upcast_ref());
+            let found = buttons.into_iter().find(|button| {
+                labels(button.upcast_ref())
+                    .iter()
+                    .any(|label| label == text)
+                    || button.tooltip_text().as_deref() == Some(text)
+            });
+            found.unwrap_or_else(|| panic!("{text}"))
+        };
+        let in_menu = || in_menu_now(ui);
         // Every button can be reached with the directions
         let first = find("Stage");
         first.grab_focus();
@@ -2298,7 +2337,13 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
             press(Button::DPadDown);
             assert!(in_menu());
         }
-        for text in ["Show Hidden", "Proton", "Preferences", "Check for Updates"] {
+        for text in [
+            "Show Hidden",
+            "Proton",
+            "Preferences",
+            "Check for Updates",
+            "Quit Lambda",
+        ] {
             assert!(seen.iter().any(|label| label == text), "{text}: {seen:?}");
         }
         find("Show Hidden").emit_clicked();
@@ -2618,8 +2663,16 @@ fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path, services
     assert_eq!(names(&ui), before);
 
     // Another window finds everything as it was left
-    let window = ui.window.clone();
-    window.close();
+    ui.on_pad(Event::Connected(9, Family::Xbox));
+    ui.games.grab_focus();
+    pump(200);
+    for button in [Button::East, Button::South] {
+        assert!(ui.window.is_visible());
+        ui.on_pad(Event::Button(9, button, true));
+        ui.on_pad(Event::Button(9, button, false));
+        pump(300);
+    }
+    wait("Lambda to quit", || !ui.window.is_visible());
     let weak = Rc::downgrade(&ui);
     drop(ui);
     pump(300);
@@ -2666,6 +2719,13 @@ fn close_preferences(ui: &MainWindow, preferences: &Preferences) {
     action(ui, "back-to-library", None);
     assert_eq!(ui.pages.visible_child_name().as_deref(), Some("library"));
     assert!(!preferences.widget.is_mapped());
+}
+
+fn in_menu_now(ui: &MainWindow) -> bool {
+    let menu = ui.top.menu.popover();
+    menu.is_some_and(|menu| {
+        menu.is_visible() && focus(ui).is_some_and(|focus| focus.is_ancestor(&menu))
+    })
 }
 
 fn in_games(ui: &MainWindow) -> bool {

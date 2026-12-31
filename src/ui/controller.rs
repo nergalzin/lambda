@@ -12,6 +12,7 @@ use crate::settings::{HintMode, HintStyle, Layout};
 use crate::ui::directions;
 use crate::ui::game_menu;
 use crate::ui::hints::{Context, hints};
+use crate::ui::main_menu;
 use crate::ui::preferences::Preferences;
 use crate::ui::tabs::Shown;
 use crate::ui::window::MainWindow;
@@ -242,6 +243,7 @@ impl MainWindow {
             dialog.child_focus(direction);
             return;
         }
+        directions::reach_window_buttons(&self.window);
         if let Some(preferences) = self.current_preferences() {
             preferences.move_focus(direction);
             return;
@@ -397,8 +399,13 @@ impl MainWindow {
             self.set_searching(false);
         } else if self.top.tabs.selected() == Shown::Hidden {
             self.show_hidden();
-        } else {
-            self.games.grab_focus();
+        } else if self.in_games() || !self.games.grab_focus() {
+            // Nothing to go back to: the way out, which still has to be pressed
+            self.top.menu.grab_focus();
+            self.top.menu.popup();
+            if let Some(menu) = self.top.menu.popover().and_downcast::<gtk::Popover>() {
+                main_menu::focus_quit(&menu);
+            }
         }
     }
 

@@ -173,8 +173,8 @@ Removing a game only marks its file as removed (`"removed": true`); the file and
 ## Main menu
 
 The button with three lines, F10 or the Menu button of a controller (OPTIONS) opens it. It has the layouts,
-the order of the games, the hidden ones, Proton, the preferences and the updates. Choosing a layout or an
-order leaves it open, to try several.
+the order of the games, the hidden ones, Proton, the preferences, the updates and "Quit Lambda". Choosing a
+layout or an order leaves it open, to try several.
 
 In Preferences, under General, "Main Menu" chooses how it looks:
 
@@ -306,11 +306,13 @@ keep it always, or never, and choose its symbols.
 |---|---|---|
 | D-pad or left stick | D-pad or left stick | Move. Hold to repeat |
 | A | Cross | Play the game, or press what has the focus |
-| B | Circle | Go back, or close the menu, the dialog or the search |
+| B | Circle | Go back, or close the menu, the dialog or the search. In the games, open the main menu at "Quit Lambda": A (Cross) quits, B (Circle) stays |
 | X | Square | Menu of the game |
 | Y | Triangle | Search |
 | LB, RB | L1, R1 | Previous and next source |
 | Menu | Options | Main menu |
+
+The buttons of the window, like the one that closes it, are at the right end of the top of every page.
 
 Lambda ignores the controller while another window is in front, so it does nothing while you play.
 

@@ -8,6 +8,7 @@ use gtk::{gdk, glib};
 use crate::game::Game;
 use crate::platform::{base_source, source_name};
 use crate::settings::Layout;
+use crate::ui::directions;
 use crate::ui::import_page::ImportPage;
 use crate::ui::online_page::OnlinePage;
 use crate::update::VERSION;
@@ -285,9 +286,18 @@ impl Preferences {
     pub(super) fn move_focus(&self, direction: gtk::DirectionType) {
         use gtk::DirectionType::{Down, Left, Right, Up};
         let is_narrow = self.body.orientation() == gtk::Orientation::Vertical;
-        if self.back.has_focus() {
-            if direction == Down {
-                self.grab_focus();
+        let focus = self.widget.root().and_then(|root| root.focus());
+        let in_header = focus.is_some_and(|focus| {
+            focus.is_ancestor(&self.widget)
+                && focus.ancestor(adw::HeaderBar::static_type()).is_some()
+        });
+        if in_header {
+            match direction {
+                Down => self.grab_focus(),
+                Left | Right => {
+                    directions::move_focus(&self.widget, direction);
+                }
+                _ => {}
             }
         } else if self.categories.iter().any(|button| button.has_focus()) {
             match direction {

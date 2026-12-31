@@ -4,6 +4,27 @@ use adw::prelude::*;
 use gtk::DirectionType;
 use gtk::graphene::Rect;
 
+/// GTK makes the buttons of the window (close, maximize) for the pointer only, and makes them again
+/// when the settings of the desktop change.
+pub fn reach_window_buttons(parent: &impl IsA<gtk::Widget>) {
+    let mut child = parent.first_child();
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        if widget.is::<gtk::WindowControls>() {
+            // The group refuses the focus for all of them
+            widget.set_can_focus(true);
+            let mut button = widget.first_child();
+            while let Some(one) = button {
+                one.set_can_focus(true);
+                one.set_focusable(one.is::<gtk::Button>());
+                button = one.next_sibling();
+            }
+        } else if widget.is_mapped() {
+            reach_window_buttons(&widget);
+        }
+    }
+}
+
 struct Place {
     widget: gtk::Widget,
     bounds: Rect,

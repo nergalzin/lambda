@@ -59,6 +59,14 @@ button.tab:checked {
   box-shadow: none;
 }
 
+/* As tall as the bar: the outline goes around the circle of the button */
+.top windowcontrols button:focus-visible { outline: none; }
+
+.top windowcontrols button:focus-visible > image {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+
 .top entry {
   color: white;
   background: alpha(black, 0.42);
