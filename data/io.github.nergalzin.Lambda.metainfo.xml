@@ -25,6 +25,21 @@
   </requires>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.6.0" date="2026-12-31">
+      <description>
+        <p>New menus and pages, and everything within reach of a controller.</p>
+        <ul>
+          <li>The preferences open inside of the window, as a page or as a panel beside the library</li>
+          <li>The main menu has a new look, in two styles to choose from in Preferences</li>
+          <li>Manage Versions… shows how much room each version of Proton takes, and Free Up… removes at once the ones that no game chose</li>
+          <li>The page with the Proton of each game has a search, and a color for each version</li>
+          <li>With a controller, B in the library and then A quits. Left and right no longer jump to another line, and reach the buttons of the window</li>
+          <li>The outline of the tabs is not cut anymore, and a new list of images starts at its top</li>
+          <li>Stage is now the only layout: Split and Scroll were removed, because they cut the backgrounds</li>
+          <li>The Launch Options Guide was removed. The reports of ProtonDB still explain each option</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-30">
       <description>
         <p>Choose the Proton of each game, and manage its versions.</p>
