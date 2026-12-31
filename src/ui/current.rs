@@ -7,7 +7,6 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::art;
-use crate::settings::Layout;
 use crate::ui::item::GameItem;
 use crate::ui::tabs::Shown;
 use crate::ui::window::MainWindow;
@@ -147,7 +146,6 @@ impl MainWindow {
                     this.places.clone(),
                     this.settings.borrow().import.clone(),
                     item.game().clone(),
-                    this.stage.shape(),
                 );
                 Some(work)
             }) else {
@@ -167,33 +165,6 @@ impl MainWindow {
     pub(super) fn image_changed(self: &Rc<Self>, item: &GameItem) {
         if self.hero.item().as_ref() == Some(item) {
             self.queue_art();
-        }
-    }
-
-    pub fn set_layout(self: &Rc<Self>, layout: Layout) {
-        self.settings.borrow_mut().layout = layout;
-        self.save_settings();
-        if let Some(action) = self
-            .window
-            .lookup_action("layout")
-            .and_downcast::<gtk::gio::SimpleAction>()
-        {
-            action.set_state(&layout.id().to_variant());
-        }
-        if self.stage.layout() == layout {
-            return;
-        }
-        let in_menu = self.menu_focus().is_some();
-        let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
-        self.stage.set_layout(layout);
-        self.queue_art();
-        if in_menu || self.in_other_page() || self.open_preferences.borrow().is_some() {
-            // The games take it when they change places, even if they are not seen
-            if let Some(focus) = focus {
-                focus.grab_focus();
-            }
-        } else if self.window.visible_dialog().is_none() {
-            self.games.grab_focus();
         }
     }
 

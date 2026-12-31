@@ -4,14 +4,13 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::query::SortMode;
-use crate::settings::{Layout, MainMenu};
+use crate::settings::MainMenu;
 use crate::update::VERSION;
 
 const COLUMNS: usize = 3;
 const QUIT: &str = "quit";
 
-/// It is made each time it opens. Layouts and orders are changed with the menu open, and the rest
-/// closes it.
+/// It is made each time it opens. The orders are changed with the menu open, and the rest closes it.
 pub fn main_menu(style: MainMenu, sort: SortMode, shows_hidden: bool) -> gtk::Popover {
     let menu = gtk::Popover::builder()
         .has_arrow(false)
@@ -42,18 +41,6 @@ pub fn main_menu(style: MainMenu, sort: SortMode, shows_hidden: bool) -> gtk::Po
 
     match style {
         MainMenu::Panel => {
-            list.append(&heading("Layout"));
-            let layouts = gtk::Box::builder().spacing(6).homogeneous(true).build();
-            for (layout, id, name) in Layout::ALL {
-                let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-                content.append(&picture(layout, 60, 42));
-                content.append(&gtk::Label::new(Some(name)));
-                let button = choice("win.layout", id);
-                button.set_child(Some(&content));
-                button.add_css_class("layout");
-                layouts.append(&button);
-            }
-            list.append(&layouts);
             list.append(&heading("Sort"));
             list.append(&orders(|_| {}));
             list.append(&separator());
@@ -76,17 +63,6 @@ pub fn main_menu(style: MainMenu, sort: SortMode, shows_hidden: bool) -> gtk::Po
             list.append(&foot);
         }
         MainMenu::Compact => {
-            let layouts = content("view-grid-symbolic", "Layout");
-            layouts.add_css_class("line");
-            for (layout, id, name) in Layout::ALL {
-                let button = choice("win.layout", id);
-                button.set_child(Some(&picture(layout, 23, 16)));
-                button.set_tooltip_text(Some(name));
-                button.set_valign(gtk::Align::Center);
-                layouts.append(&button);
-            }
-            list.append(&layouts);
-
             let line = content("view-sort-descending-symbolic", "Sort");
             let current = note(label_of(sort));
             line.append(&current);
@@ -225,57 +201,4 @@ fn heading(text: &str) -> gtk::Label {
 
 fn separator() -> gtk::Separator {
     gtk::Separator::new(gtk::Orientation::Horizontal)
-}
-
-/// A drawing of the layout, in the color of the text.
-fn picture(layout: Layout, width: i32, height: i32) -> gtk::DrawingArea {
-    // In a page of 60 by 42
-    let grid = |x: f64, y: f64, columns: u32, width: f64, height: f64| {
-        (0..columns * 2).map(move |n| {
-            let (column, line) = (f64::from(n % columns), f64::from(n / columns));
-            let gap = 3.0;
-            (
-                x + column * (width + gap),
-                y + line * (height + gap),
-                width,
-                height,
-            )
-        })
-    };
-    let mut parts = Vec::new();
-    match layout {
-        Layout::Stage => {
-            parts.push((0.0, 0.0, 60.0, 26.0));
-            parts.extend((0..5).map(|n| (f64::from(n) * 12.5, 29.0, 10.0, 13.0)));
-        }
-        Layout::Split => {
-            parts.push((0.0, 0.0, 25.0, 42.0));
-            parts.extend(grid(28.0, 0.0, 2, 14.5, 19.5));
-        }
-        Layout::Scroll => {
-            parts.push((0.0, 0.0, 60.0, 12.0));
-            parts.extend(grid(0.0, 15.0, 4, 12.75, 12.0));
-        }
-    }
-    let area = gtk::DrawingArea::builder()
-        .content_width(width)
-        .content_height(height)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .build();
-    area.set_draw_func(move |area, context, width, height| {
-        let color = area.color();
-        context.set_source_rgba(
-            color.red().into(),
-            color.green().into(),
-            color.blue().into(),
-            f64::from(color.alpha()) * 0.65,
-        );
-        context.scale(f64::from(width) / 60.0, f64::from(height) / 42.0);
-        for &(x, y, width, height) in &parts {
-            context.rectangle(x, y, width, height);
-        }
-        let _ = context.fill();
-    });
-    area
 }

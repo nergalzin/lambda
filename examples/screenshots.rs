@@ -15,7 +15,7 @@ use lambda::gamepad::{Event, Family};
 use lambda::import::Places;
 use lambda::library::Library;
 use lambda::online::Services;
-use lambda::settings::{Layout, Settings};
+use lambda::settings::Settings;
 use lambda::ui::tabs::Shown;
 use lambda::ui::window::MainWindow;
 use serde_json::json;
@@ -117,14 +117,6 @@ fn main() {
         menu.popdown();
         pump(300);
     }
-
-    ui.set_layout(Layout::Split);
-    act("win.select", Some("heroic_gog_regent"));
-    shot("split");
-    ui.set_layout(Layout::Scroll);
-    act("win.select", Some("steam_9000003"));
-    shot("scroll");
-    ui.set_layout(Layout::Stage);
 
     let dialog = ui.choose_collections(&ui.find("steam_9000003").unwrap());
     shot("collections");

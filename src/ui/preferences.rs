@@ -7,7 +7,6 @@ use gtk::{gdk, glib};
 
 use crate::game::Game;
 use crate::platform::{base_source, source_name};
-use crate::settings::Layout;
 use crate::ui::directions;
 use crate::ui::import_page::ImportPage;
 use crate::ui::online_page::OnlinePage;
@@ -27,7 +26,6 @@ pub struct Preferences {
     body: gtk::Box,
     pub exit_after_launch: adw::SwitchRow,
     pub cover_launches_game: adw::SwitchRow,
-    pub layout: adw::ComboRow,
     pub menu: adw::ComboRow,
     pub place: adw::ComboRow,
     pub check_updates: adw::SwitchRow,
@@ -75,10 +73,7 @@ impl Preferences {
                 .model(&gtk::StringList::new(choices))
                 .build()
         };
-        let names = Layout::ALL.map(|(.., name)| name);
-        let layout = choice("Layout", "How the library is arranged", &names);
         let appearance = adw::PreferencesGroup::builder().title("Appearance").build();
-        appearance.add(&layout);
         let menu = choice("Main Menu", "How it looks", &["Visual Panel", "Compact"]);
         appearance.add(&menu);
         let place = choice(
@@ -226,7 +221,6 @@ impl Preferences {
             body,
             exit_after_launch,
             cover_launches_game,
-            layout,
             menu,
             place,
             check_updates,

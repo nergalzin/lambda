@@ -20,7 +20,7 @@ use lambda::import::{Places, Source};
 use lambda::library::Library;
 use lambda::online::Services;
 use lambda::online::steamgriddb::Kind;
-use lambda::settings::{HintStyle, Layout, MainMenu, PreferencesPlace, Settings};
+use lambda::settings::{HintStyle, MainMenu, PreferencesPlace, Settings};
 use lambda::ui::game_menu;
 use lambda::ui::item::GameItem;
 use lambda::ui::preferences::Preferences;
@@ -55,7 +55,7 @@ fn main() {
     edit(&ui, dir.path());
     add(&ui, dir.path());
     import(&ui, dir.path());
-    layouts(&ui);
+    sizes(&ui);
     own_background(&ui, dir.path());
     assert!(
         server.asked().is_empty(),
@@ -101,7 +101,6 @@ fn library(ui: &Rc<MainWindow>, root: &Path) {
         names(ui),
         ["Played", "Alpha", "The Beta", "Corrupt", "No Cover"]
     );
-    assert_eq!(ui.stage.layout(), Layout::Stage);
     assert_eq!(ui.hero.title.label(), "Played");
     // A corrupt and a missing cover are both looked up and harmless
     wait("covers", || ui.covers.stats().0 == 5);
@@ -207,16 +206,12 @@ fn hero(ui: &Rc<MainWindow>, root: &Path) {
         .unwrap();
     let game = lambda::game::Game::new("steam_10".into(), "steam", "X", String::new(), 0);
     let places = places(root);
-    let find = |shape| lambda::art::find(root, &places, &Default::default(), &game, shape);
-    assert_eq!(
-        find(lambda::art::Shape::Wide),
-        None,
-        "not a library of Steam"
-    );
+    let find = || lambda::art::find(root, &places, &Default::default(), &game);
+    assert_eq!(find(), None, "not a library of Steam");
     let apps = root.join("home/.steam/steam/steamapps");
     fs::create_dir_all(&apps).unwrap();
     fs::write(apps.join("libraryfolders.vdf"), "").unwrap();
-    assert_eq!(find(lambda::art::Shape::Wide), Some(hero_of_steam));
+    assert_eq!(find(), Some(hero_of_steam));
     fs::remove_dir_all(root.join("home/.steam")).unwrap();
 
     // Play runs the game, saves the date and sorts again, and the game is still the one chosen
@@ -236,7 +231,7 @@ fn hero(ui: &Rc<MainWindow>, root: &Path) {
 
 fn hide_and_remove(ui: &Rc<MainWindow>, root: &Path) {
     choose(ui, "none");
-    // Its menu does not repeat the buttons of the page, unless there is no room for them
+    // Its menu does not repeat the buttons of the page
     let menu = || -> Vec<String> {
         let tile = ui.games.current_tile().unwrap();
         tile.open_menu(None);
@@ -257,9 +252,6 @@ fn hide_and_remove(ui: &Rc<MainWindow>, root: &Path) {
         "Remove",
     ];
     assert_eq!(menu(), all);
-    ui.hero.set_few_buttons(true);
-    assert_eq!(menu()[1..3], ["Add to Favorites", "Collections…"]);
-    ui.hero.set_few_buttons(false);
     let tile = ui.games.current_tile().unwrap();
     tile.open_menu(None);
     let menu = descendants::<gtk::Popover>(tile.upcast_ref()).remove(0);
@@ -535,43 +527,6 @@ fn import(ui: &Rc<MainWindow>, root: &Path) {
     });
 }
 
-/// How many covers are side by side, after checking that they are together and centered.
-fn columns_shown(ui: &Rc<MainWindow>) -> usize {
-    let bounds: Vec<_> = ui
-        .games
-        .tiles()
-        .iter()
-        .filter(|tile| tile.is_mapped())
-        .filter_map(|tile| tile.place_in(&ui.games.view))
-        .collect();
-    let left: BTreeSet<_> = bounds
-        .iter()
-        .map(|bounds| bounds.x().round() as i32)
-        .collect();
-    let left: Vec<_> = left.into_iter().collect();
-    let Some(width) = bounds.first().map(|bounds| bounds.width().round() as i32) else {
-        return 0;
-    };
-    let columns = ui.games.grid.max_columns() as usize;
-    // A library smaller than a row does not reach the other side
-    let is_full = left.len() == columns.min(names(ui).len());
-    let together = left
-        .windows(2)
-        .all(|pair| (pair[1] - pair[0] - width - 14).abs() <= 1);
-    let (first, last) = (left[0], left[left.len() - 1]);
-    // Dividing the width leaves up to a pixel for each column
-    let centered = left.len() < columns
-        || (first - (ui.games.view.width() - last - width)).abs() <= columns as i32;
-    let has_shape = bounds
-        .iter()
-        .all(|bounds| (bounds.height() - bounds.width() * 1.5).abs() <= 2.0);
-    if is_full && together && centered && has_shape {
-        left.len()
-    } else {
-        0
-    }
-}
-
 /// The parts of the page are inside of it, and not one over another.
 fn check_places(ui: &Rc<MainWindow>) {
     let place = |widget: &gtk::Widget| widget.compute_bounds(&ui.stage).unwrap();
@@ -581,18 +536,12 @@ fn check_places(ui: &Rc<MainWindow>) {
     );
     let games = place(ui.games.view.upcast_ref());
     let what = format!(
-        "{:?} {}x{}: {top:?} {hero:?} {games:?}",
-        ui.stage.layout(),
+        "{}x{}: {top:?} {hero:?} {games:?}",
         ui.stage.width(),
         ui.stage.height()
     );
     let page = graphene::Rect::new(0.0, 0.0, ui.stage.width() as f32, ui.stage.height() as f32);
-    let mut seen = games;
-    if ui.stage.layout() != Layout::Stage {
-        // The grid goes on below the window until it is scrolled
-        seen = seen.intersection(&page).unwrap();
-    }
-    for part in [&top, &hero, &seen] {
+    for part in [&top, &hero, &games] {
         assert!(page.contains_rect(&part.inset_r(1.0, 1.0)), "{what}");
     }
     for (a, b) in [(&top, &hero), (&hero, &games), (&top, &games)] {
@@ -601,102 +550,32 @@ fn check_places(ui: &Rc<MainWindow>) {
     }
 }
 
-fn layouts(ui: &Rc<MainWindow>) {
+fn sizes(ui: &Rc<MainWindow>) {
     // The last one, at the edge
     choose(ui, "none");
-    let sizes = [
+    for (width, height) in [
         (1380, 880),
         (1170, 795),
         (900, 600),
         (640, 800),
         (380, 700),
         (1000, 400),
-    ];
-    for (layout, id, name) in Layout::ALL {
-        action(ui, "layout", Some(id));
-        assert_eq!(ui.stage.layout(), layout);
-        for (width, height) in sizes {
-            ui.window.set_default_size(width, height);
-            wait("the size", || {
-                (ui.window.width(), ui.window.height()) == (width, height)
-            });
-            pump(350);
-            check_places(ui);
-            let place = tile(ui, "none").unwrap().place_in(&ui.stage).unwrap();
-            let right = place.x() + place.width();
-            if layout == Layout::Stage {
-                assert!(
-                    place.x() >= 20.0 && right <= width as f32 - 20.0,
-                    "{width}: {place:?}"
-                );
-            } else {
-                assert!(right <= width as f32);
-                assert!(
-                    ui.hero.title.width() > 60,
-                    "{id} {width}: {}",
-                    ui.hero.title.width()
-                );
-            }
-            if layout != Layout::Stage {
-                assert!(columns_shown(ui) >= 2, "{name} {width}");
-            }
-            shot(ui, &format!("{id}-{width}"));
-        }
-    }
-    ui.window.set_default_size(1170, 795);
-    pump(400);
-    let columns = columns_shown(ui);
-    assert!(columns >= 6);
-
-    // The game on top gets small when the grid is scrolled, and big again at the start
-    ui.window.set_default_size(900, 500);
-    ui.games.select(0);
-    let from_top = || ui.games.view.compute_bounds(&ui.stage).unwrap().y();
-    pump(700);
-    assert!(!ui.stage.is_folded());
-    let before = from_top();
-    let scroll = ui.games.scroll();
-    for _ in 0..3 {
-        scroll.set_value(60.0);
-        wait("room for the grid", || {
-            ui.stage.is_folded() && from_top() < before - 60.0
+    ] {
+        ui.window.set_default_size(width, height);
+        wait("the size", || {
+            (ui.window.width(), ui.window.height()) == (width, height)
         });
-        pump(500);
-        assert!(
-            ui.stage.is_folded() && (scroll.value() - 60.0).abs() < 3.0,
-            "{} {} {} {}",
-            ui.stage.is_folded(),
-            scroll.value(),
-            scroll.upper(),
-            ui.games.view.height()
-        );
+        pump(350);
         check_places(ui);
-        scroll.set_value(0.0);
-        wait("the game again", || {
-            !ui.stage.is_folded() && from_top() == before
-        });
+        let place = tile(ui, "none").unwrap().place_in(&ui.stage).unwrap();
+        let right = place.x() + place.width();
+        assert!(
+            place.x() >= 20.0 && right <= width as f32 - 20.0,
+            "{width}: {place:?}"
+        );
+        shot(ui, &format!("size-{width}"));
     }
-    // A game in the part that is not seen is brought to the window
-    let last = names(ui).len() as u32 - 1;
-    ui.games.select(last);
-    wait("the last game", || {
-        let tile = ui.games.current_tile();
-        tile.and_then(|tile| tile.place_in(&ui.stage))
-            .is_some_and(|place| place.y() + place.height() <= ui.stage.height() as f32)
-    });
-    pump(400);
-    shot(ui, "scroll-folded");
-
-    // The game that is chosen stays the same from one layout to another
     ui.window.set_default_size(1170, 795);
-    choose(ui, "none");
-    action(ui, "layout", Some("split"));
-    assert_eq!(current(ui), "No Cover");
-    action(ui, "layout", Some("stage"));
-    assert_eq!(current(ui), "No Cover");
-    wait("its tile", || {
-        tile(ui, "none").is_some_and(|tile| tile.is_mapped())
-    });
     pump(400);
     let width = |id: &str| tile(ui, id).unwrap().width();
     assert_eq!((width("none"), width("corrupt")), (140, 112));
@@ -1275,12 +1154,6 @@ fn own_background(ui: &Rc<MainWindow>, root: &Path) {
             .is_some_and(|art| art.tint.blue() > art.tint.red())
     };
     wait("the image that was chosen", is_blue);
-    // Split shows the cover first, but not over what the user chose
-    ui.set_layout(Layout::Split);
-    pump(500);
-    assert!(is_blue());
-    ui.set_layout(Layout::Stage);
-
     let dialog = ui.choose_image(&item, Kind::Background);
     dialog.automatic.emit_clicked();
     wait("the dialog to close", closed);
@@ -2149,44 +2022,6 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     assert!(ui.top.tabs.selected() != Shown::All && in_games(ui));
     press(Button::LeftTrigger);
 
-    // In the grids
-    for (layout, id, _) in &Layout::ALL[1..] {
-        action(ui, "layout", Some(id));
-        pump(400);
-        let columns = columns_shown(ui);
-        assert!(columns > 1 && games.len() > columns);
-        ui.games.select(0);
-        ui.games.grab_focus();
-        press(Button::DPadRight);
-        assert_eq!(current(ui), games[1]);
-        press(Button::DPadLeft);
-        press(Button::DPadDown);
-        assert_eq!(current(ui), games[columns]);
-        for _ in 0..games.len() / columns + 1 {
-            press(Button::DPadDown);
-        }
-        assert!(ui.games.position() as usize / columns == (games.len() - 1) / columns);
-        ui.games.select(0);
-        press(Button::DPadUp);
-        if *layout == Layout::Split {
-            assert!(in_tabs());
-            press(Button::DPadDown);
-            assert!(in_games(ui));
-            press(Button::DPadLeft);
-            assert!(ui.hero.play.has_focus());
-            for _ in 0..4 {
-                press(Button::DPadRight);
-            }
-        } else {
-            assert!(ui.hero.play.has_focus());
-            press(Button::DPadDown);
-        }
-        assert!(in_games(ui), "{id}");
-        assert_eq!(current(ui), games[0]);
-    }
-    action(ui, "layout", Some("stage"));
-    pump(400);
-
     // The menu of a game
     press(Button::DPadRight);
     let game = current(ui);
@@ -2270,20 +2105,6 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
         };
         // These are chosen with the menu open
         let in_menu = || focus(ui).is_some_and(|focus| focus.is_ancestor(&menu));
-        find("Split").grab_focus();
-        find("Split").emit_clicked();
-        pump(300);
-        assert_eq!(ui.stage.layout(), Layout::Split);
-        assert!(menu.is_visible() && in_menu(), "{:?}", focus(ui));
-        assert!(
-            find("Split")
-                .downcast::<gtk::ToggleButton>()
-                .unwrap()
-                .is_active()
-        );
-        find("Stage").emit_clicked();
-        pump(300);
-        assert_eq!(ui.stage.layout(), Layout::Stage);
         if style == MainMenu::Compact {
             assert!(!find("Z-A").is_mapped());
             find("Sort").emit_clicked();
@@ -2329,7 +2150,7 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
         };
         let in_menu = || in_menu_now(ui);
         // Every button can be reached with the directions
-        let first = find("Stage");
+        let first = descendants::<gtk::Button>(menu.upcast_ref()).remove(0);
         first.grab_focus();
         let mut seen = Vec::new();
         for _ in 0..12 {
@@ -2449,19 +2270,14 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     assert!(is_shown());
     dialog.hint_style.set_selected(2);
     assert_eq!(legend()[0], "Cross Select");
-    dialog.layout.grab_focus();
-    dialog.layout.set_selected(1);
-    assert!(focus(ui).unwrap().is_ancestor(&dialog.pages));
-    assert_eq!(ui.stage.layout(), Layout::Split);
     dialog.check_updates.set_active(true);
     pump(400);
     shot(ui, "controller-preferences");
     dialog.hint_mode.set_selected(0);
     let saved = Settings::load(root.join("settings.json"));
-    assert!(saved.layout == Layout::Split && saved.hint_style == HintStyle::Playstation);
+    assert!(saved.hint_style == HintStyle::Playstation);
     assert!(saved.check_updates);
     dialog.check_updates.set_active(false);
-    dialog.layout.set_selected(0);
     close_preferences(ui, &dialog);
 }
 
@@ -2605,12 +2421,6 @@ fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path, services
     let bounds = dialog.widget.compute_bounds(&ui.window).unwrap();
     let right = (bounds.x() + bounds.width()) as i32;
     assert!(right == ui.window.width() && bounds.x() as i32 > right / 2);
-    dialog.layout.set_selected(1);
-    assert_eq!(ui.stage.layout(), Layout::Split);
-    pump(400);
-    assert!(focus(&ui).unwrap().is_ancestor(&dialog.pages));
-    shot(&ui, "preferences-panel-split");
-    dialog.layout.set_selected(0);
     ui.on_pad(Event::Connected(3, Family::Xbox));
     let press = |button| {
         ui.on_pad(Event::Button(3, button, true));

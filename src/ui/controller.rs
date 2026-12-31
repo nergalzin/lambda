@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::gamepad::{Action, Event, Family, Input};
-use crate::settings::{HintMode, HintStyle, Layout};
+use crate::settings::{HintMode, HintStyle};
 use crate::ui::directions;
 use crate::ui::game_menu;
 use crate::ui::hints::{Context, hints};
@@ -275,18 +275,13 @@ impl MainWindow {
 
     /// To the next game in this direction, if there is one.
     fn step_game(&self, direction: gtk::DirectionType) {
-        let (position, columns) = (self.games.position(), self.games.columns());
+        let position = self.games.position();
         let last = self.games.shown.n_items().saturating_sub(1);
         let is_rtl = self.window.direction() == gtk::TextDirection::Rtl;
         let next = match direction {
             gtk::DirectionType::Left if !is_rtl => position.saturating_sub(1),
             gtk::DirectionType::Right if is_rtl => position.saturating_sub(1),
             gtk::DirectionType::Left | gtk::DirectionType::Right => (position + 1).min(last),
-            gtk::DirectionType::Up => position.checked_sub(columns).unwrap_or(position),
-            // The last row may be shorter
-            gtk::DirectionType::Down if position / columns < last / columns => {
-                (position + columns).min(last)
-            }
             _ => position,
         };
         if next != position {
@@ -297,22 +292,13 @@ impl MainWindow {
     /// Go from the edge of the games to what is around them. GTK stops there. Returns whether
     /// there was something.
     pub(super) fn leave_games(&self, direction: gtk::DirectionType) -> bool {
-        let (position, columns) = (self.games.position(), self.games.columns());
-        let is_split = self.stage.arrangement() == Layout::Split;
         match direction {
-            gtk::DirectionType::Up if position < columns => {
-                if is_split {
-                    self.focus_top();
-                } else {
-                    self.hero.play.grab_focus();
-                }
+            gtk::DirectionType::Up => {
+                self.hero.play.grab_focus();
                 true
             }
-            gtk::DirectionType::Left if is_split && position.is_multiple_of(columns) => {
-                self.hero.play.grab_focus()
-            }
             // It would only make a noise
-            gtk::DirectionType::Down if !self.games.is_grid() => true,
+            gtk::DirectionType::Down => true,
             _ => false,
         }
     }
@@ -326,7 +312,6 @@ impl MainWindow {
     }
 
     fn move_in_hero(&self, direction: gtk::DirectionType) {
-        let is_split = self.stage.arrangement() == Layout::Split;
         let is_on_the_line = [&self.hero.rating, &self.hero.client]
             .iter()
             .any(|button| button.has_focus());
@@ -343,10 +328,7 @@ impl MainWindow {
         }
         match direction {
             gtk::DirectionType::Up => self.focus_top(),
-            gtk::DirectionType::Right if is_split => {
-                self.games.grab_focus();
-            }
-            gtk::DirectionType::Down if !is_split => {
+            gtk::DirectionType::Down => {
                 self.games.grab_focus();
             }
             // From the edge to nowhere: the focus stays
@@ -357,10 +339,9 @@ impl MainWindow {
     fn move_in_top(&self, direction: gtk::DirectionType) {
         match direction {
             gtk::DirectionType::Down => {
-                let to_play = self.stage.arrangement() != Layout::Split && !self.top.is_searching();
                 if self.stage.is_empty() {
                     self.empty.child_focus(gtk::DirectionType::TabForward);
-                } else if to_play {
+                } else if !self.top.is_searching() {
                     self.hero.play.grab_focus();
                 } else {
                     self.games.grab_focus();

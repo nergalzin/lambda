@@ -127,26 +127,9 @@ impl Hero {
         this
     }
 
-    /// One line, with the buttons on the side.
-    pub fn set_small(&self, small: bool) {
-        self.widget.set_orientation(if small {
-            gtk::Orientation::Horizontal
-        } else {
-            gtk::Orientation::Vertical
-        });
-        self.title.set_lines(if small { 1 } else { 2 });
-    }
-
-    /// Only the menu, which has all of them, and not a button for each one.
-    pub fn set_few_buttons(&self, few: bool) {
-        self.favorite.set_visible(!few);
-        self.collections.set_visible(!few);
-    }
-
     /// What the menu of the game does not have to repeat.
     pub fn in_page(&self) -> InPage {
         InPage {
-            quick_buttons: self.favorite.get_visible() && self.collections.get_visible(),
             client: self.line.get_visible(),
         }
     }

@@ -13,22 +13,7 @@ A game launcher for Linux, written in Rust with GTK 4 and libadwaita. It is the 
 It imports the games of your launchers, and adds, edits, hides, removes and launches them, with the
 mouse, the keyboard or a controller.
 
-![The Stage layout: the image of the game that is chosen fills the window, with its name, play time, ProtonDB rating and buttons, over a row with the other covers](docs/screenshots/stage.png)
-
-## Layouts
-
-Choose one in the main menu, under Layout, or in Preferences.
-
-| Layout | How it is |
-|---|---|
-| **Stage** (the default) | The game takes the window, over a row with the others |
-| **Split** | The game stays on the left, and the grid on the right scrolls |
-| **Scroll** | The game on top and a grid below. The top gets small when you scroll |
-
-| | |
-|---|---|
-| ![The Split layout](docs/screenshots/split.png) | ![The Scroll layout](docs/screenshots/scroll.png) |
-| **Split** | **Scroll** |
+![The library: the image of the game that is chosen fills the window, with its name, play time, ProtonDB rating and buttons, over a row with the other covers](docs/screenshots/stage.png)
 
 ## Screenshots
 
@@ -172,16 +157,16 @@ Removing a game only marks its file as removed (`"removed": true`); the file and
 
 ## Main menu
 
-The button with three lines, F10 or the Menu button of a controller (OPTIONS) opens it. It has the layouts,
-the order of the games, the hidden ones, Proton, the preferences, the updates and "Quit Lambda". Choosing a
-layout or an order leaves it open, to try several.
+The button with three lines, F10 or the Menu button of a controller (OPTIONS) opens it. It has the order
+of the games, the hidden ones, Proton, the preferences, the updates and "Quit Lambda". Choosing an order leaves
+it open, to try several.
 
 In Preferences, under General, "Main Menu" chooses how it looks:
 
 | Visual Panel (the default) | Compact |
 |---|---|
-| ![The visual panel, with a drawing of each layout and every order in view](docs/screenshots/menu-panel.png) | ![The compact menu, with icons](docs/screenshots/menu-compact.png) |
-| A drawing of each layout, and every order in view | Smaller, with icons. Sort opens the orders |
+| ![The visual panel, with every order in view](docs/screenshots/menu-panel.png) | ![The compact menu, with icons](docs/screenshots/menu-compact.png) |
+| Every order in view | With icons. Sort opens the orders |
 
 ## Preferences
 
@@ -194,7 +179,7 @@ In General, "Preferences" chooses where they open. The change is seen at once:
 | Place | How it is |
 |---|---|
 | **Full Page** (the default) | In the place of the library, with the categories on the left |
-| **Side Panel** | On the right, with the library in view: you see a new layout while you choose it |
+| **Side Panel** | On the right, with the library in view |
 
 ## Covers and backgrounds
 
@@ -206,8 +191,8 @@ game, or "Background…", to change the image behind it. The two buttons on top 
 - "Choose a File…" uses an image of yours, also with SteamGridDB off. It is copied to the library.
 - "Use Automatic" goes back to the image Lambda finds by itself.
 
-The images you choose are never replaced by a download. The background is the same in the three
-layouts. Searching needs [SteamGridDB](#online-services) turned on.
+The images you choose are never replaced by a download. Searching needs [SteamGridDB](#online-services)
+turned on.
 
 ## Proton
 
@@ -274,9 +259,8 @@ shows how much room each one takes.
 
 ## Favorites and collections
 
-The star and the bookmark beside Play add the game to the favorites and to your collections. Where they do
-not fit, in a narrow window, they are in the menu of the game. A game can be in many.
-"Collections…" also creates new ones. Both appear in the tabs.
+The star and the bookmark beside Play add the game to the favorites and to your collections. A game
+can be in many collections, and the bookmark also creates new ones. Both appear in the tabs.
 
 To rename or delete a collection, open it and use the pencil on top. Its games stay in the library.
 A collection goes away with its last game.
@@ -379,7 +363,7 @@ unless animations are off in your system. A cover you chose yourself is never re
 
 | Folder | What it has |
 |---|---|
-| `~/.local/share/lambda` | The games (`games/*.json`) their covers (`covers/`) and backgrounds (`art/`) |
+| `~/.local/share/lambda` | The games (`games/*.json`), their covers (`covers/`) and backgrounds (`art/`) |
 | `~/.config/lambda` | The settings |
 | `~/.cache/lambda` | The ratings of ProtonDB, kept for a week, and the font of the names |
 
@@ -430,14 +414,14 @@ them. What you write there is what the app shows.
 | `src/update.rs` | Installing a new version, and what an AppImage needs |
 | `src/covers.rs` | Decoding covers in the background, with a 64 MB cache |
 | `src/ui/window.rs` | The window: it owns the games and everything that changes them |
-| `src/ui/stage.rs` | The page: its three layouts and the image behind |
+| `src/ui/stage.rs` | The page of the library, and the image behind |
 | `src/ui/current.rs`, `hero.rs` | The game that is chosen |
-| `src/ui/games.rs`, `tile.rs`, `game_menu.rs`, `item.rs` | The row and the grid, a cover, its menu, and a game as a list item |
+| `src/ui/games.rs`, `tile.rs`, `game_menu.rs`, `item.rs` | The row, a cover, its menu, and a game as a list item |
 | `src/ui/top.rs`, `tabs.rs` | The bar on top, with the tabs and the search |
 | `src/ui/updates.rs` | Checking for updates |
 | `src/ui/preferences.rs`, `import_page.rs`, `online_page.rs` | The page of the preferences, and its categories |
 | `src/ui/editor.rs` | The dialog to add and edit a game |
-| `src/ui/controller.rs`, `hints.rs` | Moving with a controller, and the legend |
+| `src/ui/controller.rs`, `directions.rs`, `hints.rs` | Moving with a controller, and the legend |
 | `src/ui/main_menu.rs` | The main menu, in its two styles |
 | `src/ui/collections.rs` | Favorites and collections |
 | `src/ui/protondb_page.rs` | The reports of ProtonDB |

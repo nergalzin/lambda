@@ -19,7 +19,7 @@ use crate::online::steamgriddb::Kind;
 use crate::platform::{badge, client_command};
 use crate::playtime;
 use crate::query::SortMode;
-use crate::settings::{HintMode, HintStyle, Layout, MainMenu, PreferencesPlace, Settings};
+use crate::settings::{HintMode, HintStyle, MainMenu, PreferencesPlace, Settings};
 use crate::ui::controller::Controller;
 use crate::ui::editor::{CoverChange, Edit, Editor};
 use crate::ui::games::{Games, sorted};
@@ -171,7 +171,7 @@ impl MainWindow {
         let empty = adw::StatusPage::builder().child(&import).build();
         let top = Top::new(&add_menu());
         let hero = Hero::new(&ratings);
-        let stage = Stage::new(&top.widget, &hero, &games, &empty, settings.layout);
+        let stage = Stage::new(&top.widget, &hero, &games, &empty);
 
         let protondb_page = ProtonDbPage::new(services.clone());
         let pages = gtk::Stack::builder()
@@ -422,19 +422,6 @@ impl MainWindow {
                 }
             ))
             .build();
-        let layout = gio::ActionEntry::builder("layout")
-            .parameter_type(Some(glib::VariantTy::STRING))
-            .state(self.settings.borrow().layout.id().to_variant())
-            .activate(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |_: &Window, _, id| {
-                    if let Some(layout) = id.and_then(|id| id.str()).and_then(Layout::from_id) {
-                        this.set_layout(layout);
-                    }
-                }
-            ))
-            .build();
         // Its parameter is the address the name of the game is added to
         let web_search = gio::ActionEntry::builder("web-search")
             .parameter_type(Some(glib::VariantTy::STRING))
@@ -457,7 +444,6 @@ impl MainWindow {
             .build();
         self.window.add_action_entries([
             sort,
-            layout,
             web_search,
             on_game("launch", Self::launch),
             on_game("select", |this, item| {
@@ -1094,13 +1080,6 @@ impl MainWindow {
                     this.games.set_click_launches(row.is_active());
                 }
             ));
-        let row = &preferences.layout;
-        row.set_selected(settings.layout as u32);
-        row.connect_selected_notify(glib::clone!(
-            #[weak(rename_to = this)]
-            self,
-            move |row| this.set_layout(Layout::ALL[row.selected() as usize % 3].0)
-        ));
         let row = &preferences.check_updates;
         row.set_active(settings.check_updates);
         row.connect_active_notify(glib::clone!(

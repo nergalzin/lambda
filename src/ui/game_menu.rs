@@ -30,8 +30,6 @@ const WEB: &str = "web";
 /// What the page shows now, which the menu does not repeat.
 #[derive(Clone, Copy, Default)]
 pub struct InPage {
-    /// The buttons of the favorites and the collections
-    pub quick_buttons: bool,
     /// The one of the launcher of the game
     pub client: bool,
 }
@@ -78,20 +76,6 @@ pub fn game_menu(game: &Game, in_page: InPage) -> gtk::Popover {
         "win.launch",
         &id,
     ));
-    if !in_page.quick_buttons {
-        let (icon, text) = if game.favorite {
-            ("starred-symbolic", "Remove From Favorites")
-        } else {
-            ("star-outline-symbolic", "Add to Favorites")
-        };
-        main.append(&action(icon, text, "win.favorite", &id));
-        main.append(&action(
-            "user-bookmarks-symbolic",
-            "Collections…",
-            "win.collections",
-            &id,
-        ));
-    }
     if steam_id(game).is_some() || heroic_id(game).is_some() {
         main.append(&action("proton-symbolic", "Proton…", "win.proton", &id));
     }

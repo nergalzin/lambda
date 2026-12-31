@@ -211,6 +211,11 @@ fn settings_survive_a_restart_and_a_broken_file() {
     settings.sort = "a-z".into();
     settings.save().unwrap();
     assert!(Settings::load(path.clone()) == settings);
+    // Until 0.5.0 they also had a layout
+    let old = json!({"layout": "split", "sort": "z-a", "cover_launches_game": true});
+    fs::write(&path, old.to_string()).unwrap();
+    let kept = Settings::load(path.clone());
+    assert!(kept.sort == "z-a" && kept.cover_launches_game);
     fs::write(&path, "{").unwrap();
     assert_eq!(Settings::load(path).sort, "last_played");
 }

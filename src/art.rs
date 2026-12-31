@@ -20,12 +20,6 @@ const SMALLEST: i32 = 900;
 /// How bright the color can be with white text over it: the sum of red, green and blue.
 const BRIGHTEST: f32 = 0.55;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shape {
-    Wide,
-    Tall,
-}
-
 #[derive(Clone, Debug)]
 pub struct Art {
     pub texture: gdk::Texture,
@@ -48,25 +42,15 @@ pub fn find(
     places: &Places,
     settings: &ImportSettings,
     game: &Game,
-    shape: Shape,
 ) -> Option<PathBuf> {
     if game.own_background
         && let Some(chosen) = downloaded(library, &game.game_id)
     {
         return Some(chosen);
     }
-    let cover = || covers::find(&library.join("covers"), &game.game_id);
-    match shape {
-        Shape::Wide => downloaded(library, &game.game_id)
-            .or_else(|| of_steam(places, settings, game, &["library_hero.jpg"]))
-            .or_else(cover),
-        Shape::Tall => {
-            let own = game.own_cover.then(cover).flatten();
-            own.or_else(|| of_steam(places, settings, game, &steam::COVERS))
-                .or_else(cover)
-                .or_else(|| downloaded(library, &game.game_id))
-        }
-    }
+    downloaded(library, &game.game_id)
+        .or_else(|| of_steam(places, settings, game, &["library_hero.jpg"]))
+        .or_else(|| covers::find(&library.join("covers"), &game.game_id))
 }
 
 /// Steam keeps the images of its games, bigger than the covers of the library.
@@ -180,9 +164,8 @@ pub async fn find_and_load(
     places: Places,
     settings: ImportSettings,
     game: Game,
-    shape: Shape,
 ) -> Option<Art> {
-    let work = move || load(&find(&library, &places, &settings, &game, shape)?);
+    let work = move || load(&find(&library, &places, &settings, &game)?);
     gtk::gio::spawn_blocking(work).await.ok().flatten()
 }
 

@@ -155,24 +155,20 @@ button.fact {
 }
 
 /* The games */
-listview.games,
-gridview.games {
+listview.games {
   background: none;
   color: white;
 }
 
 listview.games { padding: 6px 42px 24px 42px; }
-gridview.games { padding: 6px 20px 24px 20px; }
 
-listview.games > row,
-gridview.games > child {
+listview.games > row {
   background: none;
   outline: none;
   border-radius: 0;
 }
 
 listview.games > row { padding: 0 5px; }
-gridview.games > child { padding: 7px; }
 
 tile {
   border-radius: 6px;
@@ -188,7 +184,6 @@ tile label {
 
 listview.games tile:not(.current) { filter: brightness(0.82); }
 listview.games tile:hover { filter: none; }
-gridview.games tile:hover { filter: brightness(1.12); }
 
 tile.current {
   outline: 2px solid alpha(white, 0.6);
@@ -288,7 +283,6 @@ popover.background.main-menu button.choice {
 }
 
 popover.background.main-menu button.choice label { font-size: 13px; }
-popover.background.main-menu button.choice.layout { padding: 9px 6px 7px 6px; }
 popover.background.main-menu button.choice:hover { background: alpha(white, 0.15); }
 
 popover.background.main-menu button.choice:checked {
@@ -302,24 +296,6 @@ popover.background.main-menu button:focus-visible {
 }
 
 popover.background.main-menu button.choice:focus-visible { outline-offset: 1px; }
-
-popover.background.main-menu .line {
-  min-height: 36px;
-  padding: 0 4px 0 10px;
-}
-
-popover.background.main-menu .line button.choice {
-  min-height: 28px;
-  margin-left: -8px;
-  padding: 0 8px;
-  background: none;
-}
-
-popover.background.main-menu .line button.choice:hover,
-popover.background.main-menu .line button.choice:checked {
-  color: white;
-  background: alpha(white, 0.18);
-}
 
 popover.background.main-menu .orders { padding: 2px 0 6px 0; }
 popover.background.main-menu .foot { padding-left: 10px; }

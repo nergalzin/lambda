@@ -1,5 +1,5 @@
 //! The page of the library: the image of the game that is chosen, and over it the bar on top, the
-//! game and the others, arranged as the layout says.
+//! game and a row with the others.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -8,20 +8,11 @@ use adw::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk};
 
-use crate::art::{Art, Shape};
-use crate::settings::Layout;
+use crate::art::Art;
 use crate::ui::games::Games;
 use crate::ui::hero::Hero;
 
 const FADE: u32 = 260;
-const FOLD: u32 = 200;
-/// Narrower than this there is no room for two sides.
-const SPLIT_ROOM: i32 = 780;
-/// What is between the grid and its first cover (see style.css)
-const GRID_EDGE: i32 = 27;
-/// The room of the game on top when it is small
-const FOLDED: i32 = 92;
-const SIDE: f64 = 0.42;
 /// Behind a game without images
 const PLAIN: gdk::RGBA = gdk::RGBA::new(0.085, 0.12, 0.10, 1.0);
 const SIZES: [&str; 5] = ["size-1", "size-2", "size-3", "size-4", "size-5"];
@@ -31,7 +22,6 @@ const SIZES: [&str; 5] = ["size-1", "size-2", "size-3", "size-4", "size-5"];
 struct Fit {
     title: usize,
     line: bool,
-    few_buttons: bool,
     zoom: f64,
 }
 
@@ -44,21 +34,12 @@ mod imp {
         pub empty: OnceCell<adw::StatusPage>,
         pub hero: OnceCell<Rc<Hero>>,
         pub games: OnceCell<Rc<Games>>,
-        pub layout: Cell<Layout>,
         pub is_empty: Cell<bool>,
         pub art: RefCell<Option<Art>>,
         pub old_art: RefCell<Option<Art>>,
         /// How much of the new image is seen
         pub fade: Cell<f64>,
         pub fading: RefCell<Option<adw::TimedAnimation>>,
-        /// The game on top is small, because the grid is scrolled
-        pub is_folded: Cell<bool>,
-        pub fold: Cell<f64>,
-        pub fold_from: Cell<i32>,
-        pub folding: RefCell<Option<adw::TimedAnimation>>,
-        pub hero_height: Cell<i32>,
-        /// The grid needs the room
-        pub can_fold: Cell<bool>,
         pub(super) fit: Cell<Fit>,
         pub is_fitting: Cell<bool>,
     }
@@ -117,7 +98,6 @@ impl Stage {
         hero: &Rc<Hero>,
         games: &Rc<Games>,
         empty: &adw::StatusPage,
-        layout: Layout,
     ) -> Self {
         let stage: Self = glib::Object::new();
         stage.set_overflow(gtk::Overflow::Hidden);
@@ -137,24 +117,6 @@ impl Stage {
         let _ = imp.games.set(games.clone());
         let _ = imp.empty.set(empty.clone());
         imp.fade.set(1.0);
-        imp.fold.set(1.0);
-        games.scroll().connect_value_changed(glib::clone!(
-            #[weak]
-            stage,
-            move |scroll| stage.follow_scroll(scroll)
-        ));
-        // While the game on top is big the grid goes on below the window: what is chosen there
-        // has to be seen
-        games.connect_select(glib::clone!(
-            #[weak]
-            stage,
-            move |in_first_row| {
-                if stage.arrangement() == Layout::Scroll {
-                    stage.set_folded(!in_first_row && stage.imp().can_fold.get(), true);
-                }
-            }
-        ));
-        stage.set_layout(layout);
         stage.set_empty(false);
         stage
     }
@@ -165,35 +127,6 @@ impl Stage {
 
     fn games(&self) -> &Rc<Games> {
         self.imp().games.get().expect("set by new()")
-    }
-
-    pub fn layout(&self) -> Layout {
-        self.imp().layout.get()
-    }
-
-    pub fn set_layout(&self, layout: Layout) {
-        self.imp().layout.set(layout);
-        self.set_folded(false, false);
-        self.games().set_grid(layout != Layout::Stage);
-        self.queue_allocate();
-        self.queue_draw();
-    }
-
-    /// The layout that fits in the window.
-    pub fn arrangement(&self) -> Layout {
-        match self.layout() {
-            Layout::Split if (1..SPLIT_ROOM).contains(&self.width()) => Layout::Scroll,
-            layout => layout,
-        }
-    }
-
-    /// The image that is best for the place it has.
-    pub fn shape(&self) -> Shape {
-        if self.arrangement() == Layout::Split {
-            Shape::Tall
-        } else {
-            Shape::Wide
-        }
     }
 
     /// Without games, there is only an explanation.
@@ -237,55 +170,6 @@ impl Stage {
         imp.fading.replace(Some(animation));
     }
 
-    // Making room for the grid
-
-    fn follow_scroll(&self, scroll: &gtk::Adjustment) {
-        if self.arrangement() != Layout::Scroll || !self.games().is_grid() {
-            return;
-        }
-        let room = scroll.upper() - scroll.page_size();
-        if self.imp().can_fold.get() && scroll.value() > (room / 2.0).min(24.0) {
-            self.set_folded(true, true);
-        } else if scroll.value() <= 0.0 {
-            self.set_folded(false, true);
-        }
-    }
-
-    pub fn is_folded(&self) -> bool {
-        self.imp().is_folded.get()
-    }
-
-    fn set_folded(&self, folded: bool, animate: bool) {
-        let imp = self.imp();
-        if imp.is_folded.replace(folded) == folded {
-            return;
-        }
-        self.hero().set_small(folded);
-        imp.fold_from.set(imp.hero_height.get());
-        self.queue_fit();
-        if let Some(old) = imp.folding.take() {
-            old.pause();
-        }
-        if !animate {
-            imp.fold.set(1.0);
-            self.queue_allocate();
-            return;
-        }
-        let target = adw::CallbackAnimationTarget::new(glib::clone!(
-            #[weak(rename_to = stage)]
-            self,
-            move |value| {
-                stage.imp().fold.set(value);
-                stage.queue_allocate();
-                stage.queue_draw();
-            }
-        ));
-        let animation = adw::TimedAnimation::new(self, 0.0, 1.0, FOLD, target);
-        animation.set_easing(adw::Easing::EaseOutCubic);
-        animation.play();
-        imp.folding.replace(Some(animation));
-    }
-
     // Sizes
 
     /// The parts change their size after this frame: not while it is being arranged.
@@ -311,24 +195,16 @@ impl Stage {
 
     fn wanted_fit(&self) -> Fit {
         let (width, height) = (self.width(), self.height());
-        let is_folded = self.is_folded();
-        let mut title = match (width, height) {
+        let title = match (width, height) {
             (1300.., 780..) => 4,
             (1000.., 640..) => 3,
             (700.., 500..) => 2,
             (480.., 420..) => 1,
             _ => 0,
         };
-        if self.arrangement() != Layout::Stage {
-            title = usize::saturating_sub(title, 1);
-        }
-        if is_folded {
-            title = 0;
-        }
         Fit {
             title,
-            line: height >= 440 && !(is_folded && width < 700),
-            few_buttons: is_folded && width < 600,
+            line: height >= 440,
             zoom: if height < 520 {
                 0.6
             } else if height < 680 {
@@ -340,9 +216,6 @@ impl Stage {
     }
 
     fn apply_fit(&self) {
-        if self.arrangement() != Layout::Scroll {
-            self.set_folded(false, false);
-        }
         let fit = self.wanted_fit();
         if self.imp().fit.replace(fit) == fit {
             return;
@@ -356,16 +229,13 @@ impl Stage {
             }
         }
         hero.set_line_visible(fit.line);
-        hero.set_few_buttons(fit.few_buttons);
         self.games().set_zoom(fit.zoom);
         self.games().follow_current();
     }
 
     fn arrange(&self, width: i32, height: i32) {
         let imp = self.imp();
-        // From a narrow window, which had another arrangement
-        let is_misfolded = self.is_folded() && self.arrangement() != Layout::Scroll;
-        if self.wanted_fit() != imp.fit.get() || is_misfolded {
+        if self.wanted_fit() != imp.fit.get() {
             self.queue_fit();
         }
         let place = |widget: &gtk::Widget, x: i32, y: i32, width: i32, height: i32| {
@@ -393,65 +263,13 @@ impl Stage {
         let empty = imp.empty.get().expect("set by new()");
         place(empty.upcast_ref(), 0, bar, width, height - bar);
 
-        match self.arrangement() {
-            Layout::Stage => {
-                place(top, 0, 0, width, bar);
-                let row = tall(games, -1);
-                place(games, 0, height - row, width, row);
-                let room = (width - 2 * margin).clamp(1, 940);
-                let size = tall(hero, room);
-                imp.hero_height.set(size);
-                let y = (height - row - 22 - size).max(bar);
-                place(hero, margin, y, room, size);
-            }
-            Layout::Split => {
-                let side = (f64::from(width) * SIDE) as i32;
-                place(top, side, 0, width - side, bar);
-                let room = width - side;
-                self.games().fit(room - 40);
-                place(games, side, bar, room, height - bar);
-                let room = side - margin - 20;
-                let size = tall(hero, room);
-                imp.hero_height.set(size);
-                place(hero, margin, (height - 34 - size).max(8), room, size);
-            }
-            Layout::Scroll => {
-                place(top, 0, 0, width, bar);
-                let is_folded = self.is_folded();
-                let room = width - 2 * margin;
-                let room = if is_folded { room } else { room.min(940) };
-                let size = tall(hero, room);
-                let (above, wanted) = if is_folded {
-                    ((FOLDED - 14 - size).max(0) / 2, FOLDED)
-                } else {
-                    let above = (height / 11).clamp(8, 84);
-                    (above, above + size + 26)
-                };
-                let from = f64::from(imp.fold_from.get());
-                let now = from + (f64::from(wanted) - from) * imp.fold.get();
-                let now = now.round() as i32;
-                imp.hero_height.set(now);
-                place(hero, margin, bar + above, room, size);
-
-                // The covers start where the name does
-                let side = (margin - GRID_EDGE).max(0);
-                let room = width - 2 * side;
-                self.games().fit(room - 40);
-                let y = bar + now;
-                // It has the same height in both cases, and only moves: the grid would scroll by
-                // itself if it changed
-                let most = height - bar - FOLDED;
-                let can_fold = self.games().grid_height(room) > most;
-                imp.can_fold.set(can_fold);
-                place(
-                    games,
-                    side,
-                    y,
-                    room,
-                    if can_fold { most } else { height - y },
-                );
-            }
-        }
+        place(top, 0, 0, width, bar);
+        let row = tall(games, -1);
+        place(games, 0, height - row, width, row);
+        let room = (width - 2 * margin).clamp(1, 940);
+        let size = tall(hero, room);
+        let y = (height - row - 22 - size).max(bar);
+        place(hero, margin, y, room, size);
     }
 
     // The image
@@ -479,24 +297,15 @@ impl Stage {
         };
         let (own_width, own_height) = (art.texture.width() as f32, art.texture.height() as f32);
         let is_wide = own_width > own_height * 1.2;
-        let arrangement = self.arrangement();
-        let area = match (arrangement, is_wide) {
-            (Layout::Split, _) => graphene::Rect::new(0.0, 0.0, width * 0.47, height),
-            (Layout::Stage, true) => graphene::Rect::new(0.0, 0.0, width, height * 0.86),
-            (Layout::Stage, false) => graphene::Rect::new(width * 0.38, 0.0, width * 0.62, height),
-            (Layout::Scroll, true) => graphene::Rect::new(0.0, 0.0, width, height * 0.62),
-            (Layout::Scroll, false) => {
-                graphene::Rect::new(width * 0.4, 0.0, width * 0.6, height * 0.74)
-            }
+        let area = if is_wide {
+            graphene::Rect::new(0.0, 0.0, width, height * 0.86)
+        } else {
+            graphene::Rect::new(width * 0.38, 0.0, width * 0.62, height)
         };
         // It fills its place. Faces are usually in the upper part of a cover
         let scale = (area.width() / own_width).max(area.height() / own_height);
         let (drawn_width, drawn_height) = (own_width * scale, own_height * scale);
-        let from_top = match (arrangement, is_wide) {
-            (_, true) => 0.4,
-            (Layout::Split, false) => 0.0,
-            _ => 0.2,
-        };
+        let from_top = if is_wide { 0.4 } else { 0.2 };
         let image = graphene::Rect::new(
             area.x() + (area.width() - drawn_width) / 2.0,
             (area.height() - drawn_height) * from_top,
@@ -522,43 +331,26 @@ impl Stage {
         };
         let (left, right) = (area.x(), area.x() + area.width());
         let bottom = area.height();
-        match (arrangement, is_wide) {
-            (Layout::Split, _) => {
-                fade((right, 0.0), (left, 0.0), &[(0.0, 1.0), (0.42, 0.0)]);
-                fade(
-                    (0.0, bottom),
-                    (0.0, 0.0),
-                    &[(0.0, 1.0), (0.32, 0.985), (0.7, 0.0)],
-                );
-            }
-            (_, true) => {
-                fade(
-                    (left, 0.0),
-                    (right, 0.0),
-                    &[(0.0, 0.86), (0.3, 0.6), (0.72, 0.0)],
-                );
-                fade(
-                    (0.0, bottom),
-                    (0.0, 0.0),
-                    &[(0.0, 1.0), (0.2, 0.8), (0.62, 0.0)],
-                );
-            }
-            (_, false) => {
-                fade((left, 0.0), (right, 0.0), &[(0.0, 1.0), (0.55, 0.0)]);
-                fade(
-                    (0.0, bottom),
-                    (0.0, 0.0),
-                    &[(0.0, 1.0), (0.24, 0.9), (0.64, 0.0)],
-                );
-            }
+        if is_wide {
+            fade(
+                (left, 0.0),
+                (right, 0.0),
+                &[(0.0, 0.86), (0.3, 0.6), (0.72, 0.0)],
+            );
+            fade(
+                (0.0, bottom),
+                (0.0, 0.0),
+                &[(0.0, 1.0), (0.2, 0.8), (0.62, 0.0)],
+            );
+        } else {
+            fade((left, 0.0), (right, 0.0), &[(0.0, 1.0), (0.55, 0.0)]);
+            fade(
+                (0.0, bottom),
+                (0.0, 0.0),
+                &[(0.0, 1.0), (0.24, 0.9), (0.64, 0.0)],
+            );
         }
         // For the bar on top
-        if arrangement != Layout::Split {
-            fade((0.0, 0.0), (0.0, 130.0), &[(0.0, 0.8), (1.0, 0.0)]);
-        }
-        if self.is_folded() {
-            let color = tint.with_alpha(0.7 * self.imp().fold.get() as f32);
-            snapshot.append_color(&color, &whole);
-        }
+        fade((0.0, 0.0), (0.0, 130.0), &[(0.0, 0.8), (1.0, 0.0)]);
     }
 }

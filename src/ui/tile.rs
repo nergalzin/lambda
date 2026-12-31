@@ -1,4 +1,4 @@
-//! The cover of a game, in the row or in the grid. They recycle their tiles: only the ones near
+//! The cover of a game, in the row. It recycles its tiles: only the ones near
 //! what is visible exist, and `bind` gives them another game as the user scrolls.
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -29,8 +29,8 @@ mod imp {
         /// Instead of the cover of a game without one
         pub name: gtk::Label,
         pub covers: OnceCell<Rc<Covers>>,
-        /// How big the tiles of the row are; `None` in the grid, which gives them their width
-        pub zoom: OnceCell<Option<Rc<Cell<f64>>>>,
+        /// How big the tiles are
+        pub zoom: OnceCell<Rc<Cell<f64>>>,
         /// From 0 to 1, how much of the size of the chosen game it has
         pub growth: Cell<f64>,
         pub growing: RefCell<Option<adw::TimedAnimation>>,
@@ -68,26 +68,19 @@ mod imp {
 
     impl WidgetImpl for Tile {
         fn request_mode(&self) -> gtk::SizeRequestMode {
-            gtk::SizeRequestMode::HeightForWidth
+            gtk::SizeRequestMode::ConstantSize
         }
 
-        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+        fn measure(&self, orientation: gtk::Orientation, _: i32) -> (i32, i32, i32, i32) {
             let is_width = orientation == gtk::Orientation::Horizontal;
-            if let Some(Some(zoom)) = self.zoom.get() {
-                let growth = self.growth.get();
-                let (small, large) = if is_width {
-                    (SMALL.0, LARGE.0)
-                } else {
-                    (SMALL.1, LARGE.1)
-                };
-                let size = ((small + (large - small) * growth) * zoom.get()).round() as i32;
-                return (size, size, -1, -1);
-            }
-            match (is_width, for_size) {
-                (true, _) => (60, 150, -1, -1),
-                (false, ..=0) => (90, 225, -1, -1),
-                (false, width) => (width * 3 / 2, width * 3 / 2, -1, -1),
-            }
+            let (small, large) = if is_width {
+                (SMALL.0, LARGE.0)
+            } else {
+                (SMALL.1, LARGE.1)
+            };
+            let zoom = self.zoom.get().map_or(1.0, |zoom| zoom.get());
+            let size = ((small + (large - small) * self.growth.get()) * zoom).round() as i32;
+            (size, size, -1, -1)
         }
 
         fn size_allocate(&self, width: i32, height: i32, _: i32) {
@@ -104,14 +97,12 @@ glib::wrapper! {
 }
 
 impl Tile {
-    pub fn new(covers: Rc<Covers>, zoom: Option<Rc<Cell<f64>>>) -> Self {
+    pub fn new(covers: Rc<Covers>, zoom: Rc<Cell<f64>>) -> Self {
         let tile: Self = glib::Object::new();
         let imp = tile.imp();
         let _ = imp.covers.set(covers);
-        if zoom.is_some() {
-            // The ones in the row stand on the same line
-            tile.set_valign(gtk::Align::End);
-        }
+        // They stand on the same line
+        tile.set_valign(gtk::Align::End);
         let _ = imp.zoom.set(zoom);
         tile
     }
@@ -195,7 +186,7 @@ impl Tile {
         if let Some(old) = imp.growing.take() {
             old.pause();
         }
-        if imp.zoom.get().is_none_or(Option::is_none) || imp.growth.get() == growth {
+        if imp.growth.get() == growth {
             return;
         }
         if !animate || !self.is_mapped() {
