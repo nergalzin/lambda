@@ -57,6 +57,9 @@ pub enum Context {
     Dialog,
     /// The reports, or the versions of Proton
     Page,
+    /// The games with their versions
+    Protons,
+    Preferences,
     Library {
         on_game: bool,
     },
@@ -73,13 +76,20 @@ pub type Hint = (&'static [Pad], &'static str);
 pub fn hints(context: Context) -> Vec<Hint> {
     const MENU: Hint = (&[Pad::West], "Game Menu");
     const SOURCES: Hint = (&[Pad::Previous, Pad::Next], "Sources");
+    const CATEGORIES: Hint = (&[Pad::Previous, Pad::Next], "Categories");
     const MAIN_MENU: Hint = (&[Pad::Start], "Main Menu");
     let accept = |on_game| -> Hint { (&[Pad::South], if on_game { "Play" } else { "Select" }) };
     let back = |label| -> Hint { (&[Pad::East], label) };
     let search: Hint = (&[Pad::North], "Search");
     match context {
         Context::Menu | Context::Dialog => vec![accept(false), back("Close")],
+        Context::Preferences => vec![accept(false), CATEGORIES, back("Back")],
         Context::Page => vec![accept(false), back("Back")],
+        Context::Protons => vec![
+            accept(false),
+            (&[Pad::Previous, Pad::Next], "Launchers"),
+            back("Back"),
+        ],
         Context::Library { on_game } => {
             let mut hints = vec![accept(on_game)];
             hints.extend(on_game.then_some(MENU));

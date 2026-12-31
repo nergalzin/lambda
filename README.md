@@ -39,12 +39,14 @@ for them.
 |---|---|
 | ![A collection, with the PlayStation symbols](docs/screenshots/collection.png) | ![The collections of a game](docs/screenshots/collections.png) |
 | **A collection**, with the PlayStation symbols | **Collections.** A game can be in many |
+| ![The preferences, in the place of the library with their categories on the left](docs/screenshots/preferences.png) | ![The preferences in a panel on the right, with the library beside them](docs/screenshots/panel.png) |
+| **Preferences**, inside of the window | **The side panel**, which keeps the library in view |
 | ![The import preferences](docs/screenshots/import.png) | ![The online preferences](docs/screenshots/online.png) |
 | **Import** from ten sources, each with its switch | **Online services**, off until you turn them on |
-| ![The reports of ProtonDB about a game, with the launch options that worked](docs/screenshots/reports.png) | ![The guide of launch options](docs/screenshots/guide.png) |
-| **Reports of ProtonDB**, with launch options to apply | **A guide** of what each launch option does |
-| ![The games of Steam and Heroic with the version of Proton of each one](docs/screenshots/proton.png) | ![The versions of Proton, with who uses them](docs/screenshots/versions.png) |
-| **Proton**, for each game of Steam and Heroic | **The versions of Proton**, to install and remove |
+| ![The reports of ProtonDB about a game, with the launch options that worked](docs/screenshots/reports.png) | ![The games of Steam and Heroic with the version of Proton of each one](docs/screenshots/proton.png) |
+| **Reports of ProtonDB**, with launch options to apply | **Proton**, for each game of Steam and Heroic |
+| ![The versions of Proton, with who uses them](docs/screenshots/versions.png) | |
+| **The versions of Proton**, to install and remove | |
 
 ## Install
 
@@ -168,6 +170,32 @@ The ID is the name of its file in `games/`, without `.json`.
 
 Removing a game only marks its file as removed (`"removed": true`); the file and the cover stay.
 
+## Main menu
+
+The button with three lines, F10 or the Menu button of a controller (OPTIONS) opens it. It has the layouts,
+the order of the games, the hidden ones, Proton, the preferences and the updates. Choosing a layout or an
+order leaves it open, to try several.
+
+In Preferences, under General, "Main Menu" chooses how it looks:
+
+| Visual Panel (the default) | Compact |
+|---|---|
+| ![The visual panel, with a drawing of each layout and every order in view](docs/screenshots/menu-panel.png) | ![The compact menu, with icons](docs/screenshots/menu-compact.png) |
+| A drawing of each layout, and every order in view | Smaller, with icons. Sort opens the orders |
+
+## Preferences
+
+Open them from the main menu or with Ctrl+,. They are inside of the window, in three categories: General,
+Import and Online. Back, Esc or the B button of a controller (Circle) returns to the library, and LB and
+RB (L1 and R1) change the category.
+
+In General, "Preferences" chooses where they open. The change is seen at once:
+
+| Place | How it is |
+|---|---|
+| **Full Page** (the default) | In the place of the library, with the categories on the left |
+| **Side Panel** | On the right, with the library in view: you see a new layout while you choose it |
+
 ## Covers and backgrounds
 
 Right click a cover (or use the button with three dots) and open "Cover…", to change the cover of the
@@ -204,6 +232,10 @@ as it was beside it, named `config.vdf.lambda-backup`. It does not use the inter
 the icon of its launcher. Press the version of a game to choose another one. The change is saved at once,
 and Undo takes it back.
 
+- The tabs show one launcher alone, and the search finds a game by its name. With a controller, LB and RB
+  (L1 and R1) change the tab.
+- The color beside each version is the one it has in "Manage Versions…". Point at a version to see its whole
+  name.
 - Close the launcher first: while Steam or Heroic is open, its games can only be looked at.
 - Heroic also uses the versions in the folder of Steam, so one download is enough for both.
 - For a game of Heroic, only its version changes in `GamesConfig`. The file as it was stays beside it,
@@ -212,8 +244,24 @@ and Undo takes it back.
 
 ### Proton versions
 
-"Manage Versions…", in that page, shows every version in this computer, its size and the games that use
-it, by launcher.
+"Manage Versions…", in that page, has two tabs. With a controller, LB and RB (L1 and R1) change between them.
+
+**Installed** has every version in this computer, its size and the games that chose it, by launcher. The bar
+shows how much room each one takes.
+
+- Point at a version, or go to its buttons with the keyboard or a controller, to make its part of the bar
+  stand out.
+- Each version shows three games of each launcher. **and N more** opens all of them, where you can also
+  change the version of each one. Back returns to the versions.
+- **Free Up…** removes at once the versions that no game chose, after showing which ones. Lambda only knows
+  the games of Steam and of Heroic: check the list if you use another launcher with the same versions.
+- **The trash** removes one version. If games use it, they go back to the default of their launcher.
+- Steam has to be closed to remove the versions in its folder, and Heroic too if its games use them.
+- Steam removes the ones of Valve, and asks about each one. It may need them for games without a choice, and
+  then downloads them again.
+- A version that is the default can't be removed, and the ones of the system are managed by your system.
+
+**Available** has what can be installed.
 
 - **New versions of GE-Proton:** press Turn On, there or in Preferences, under Online. Each time you open
   the page, Lambda asks GitHub for the list and says if there is a newer one than yours.
@@ -221,12 +269,8 @@ it, by launcher.
   `compatibilitytools.d`. You can go on using Lambda meanwhile. If Steam is open, restart it to see the
   new version.
 - **The ones of Valve** can only be downloaded by Steam. Install opens Steam, if it is closed, and its
-  window to confirm. The progress is then shown here, as far as Steam writes it in its files. Remove…
-  also asks in Steam.
+  window to confirm. The progress is then shown here, as far as Steam writes it in its files.
 - The versions whose author says not to use them have a warning, and no Install button.
-- **Remove…** is for the versions in the folder of Steam, while Steam is closed, and Heroic too if its
-  games use it. Those games go back to the default of their launcher. A version that is the default can't
-  be removed, and the ones of the system are managed by your system.
 
 ## Favorites and collections
 
@@ -310,11 +354,8 @@ without leaving Lambda. On top are the launch options that worked for more peopl
 - Anyone can write a report. Launch options that run commands, start unknown programs or load files have
   a warning and no Apply button.
 
-The **Launch Options Guide**, in the main menu, explains the ones that are used the most, with a search.
-
 Applying changes only that line in `localconfig.vdf`, in the folder of Steam, and leaves a copy of the
-file as it was beside it, named `localconfig.vdf.lambda-backup`. With the Flatpak of Lambda and the one of
-Steam together, that folder can only be read: use Copy.
+file as it was beside it, named `localconfig.vdf.lambda-backup`.
 
 The reports come from [lambda-api-proton](https://github.com/nergalzin/lambda-api-proton), which publishes
 the monthly export of ProtonDB, so the last ones may be missing. They are asked for only when you open
@@ -392,11 +433,13 @@ them. What you write there is what the app shows.
 | `src/ui/games.rs`, `tile.rs`, `game_menu.rs`, `item.rs` | The row and the grid, a cover, its menu, and a game as a list item |
 | `src/ui/top.rs`, `tabs.rs` | The bar on top, with the tabs and the search |
 | `src/ui/updates.rs` | Checking for updates |
-| `src/ui/editor.rs`, `preferences.rs`, `import_page.rs`, `online_page.rs` | The dialogs |
+| `src/ui/preferences.rs`, `import_page.rs`, `online_page.rs` | The page of the preferences, and its categories |
+| `src/ui/editor.rs` | The dialog to add and edit a game |
 | `src/ui/controller.rs`, `hints.rs` | Moving with a controller, and the legend |
+| `src/ui/main_menu.rs` | The main menu, in its two styles |
 | `src/ui/collections.rs` | Favorites and collections |
 | `src/ui/protondb_page.rs` | The reports of ProtonDB |
-| `src/explain.rs`, `src/ui/guide.rs` | What each launch option does, and the guide |
+| `src/explain.rs`, `src/ui/explain.rs` | What each launch option does |
 | `src/launch_options.rs`, `src/ui/launch_options.rs` | Changing the launch options of a game of Steam |
 | `src/proton.rs`, `src/ui/proton.rs` | Choosing the version of Proton of a game of Steam |
 | `src/heroic_proton.rs`, `src/ui/proton_games.rs` | The Proton of the games of Heroic, and the page with every game |

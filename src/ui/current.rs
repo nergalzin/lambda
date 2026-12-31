@@ -183,9 +183,16 @@ impl MainWindow {
         if self.stage.layout() == layout {
             return;
         }
+        let in_menu = self.menu_focus().is_some();
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
         self.stage.set_layout(layout);
         self.queue_art();
-        if self.window.visible_dialog().is_none() {
+        if in_menu || self.in_other_page() || self.open_preferences.borrow().is_some() {
+            // The games take it when they change places, even if they are not seen
+            if let Some(focus) = focus {
+                focus.grab_focus();
+            }
+        } else if self.window.visible_dialog().is_none() {
             self.games.grab_focus();
         }
     }

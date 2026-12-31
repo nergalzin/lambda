@@ -5,7 +5,7 @@ stage {
 
 .top {
   min-height: 60px;
-  padding: 0 12px 0 40px;
+  padding: 0 12px 0 35px;
 }
 
 .top button.flat,
@@ -38,8 +38,25 @@ button.tab:checked {
   border-radius: 0;
 }
 
-button.tab:checked:focus-visible {
-  border-radius: 6px;
+/* The outline has room of its own inside of the tab: the row scrolls, and cuts what is out of it */
+.tabs button.tab {
+  border: 5px solid transparent;
+  border-radius: 11px;
+  background-clip: padding-box;
+}
+
+.tabs button.tab:checked { border-radius: 0; }
+
+.tabs button.tab:focus-visible {
+  border-radius: 11px;
+  outline: 3px solid white;
+  outline-offset: -3px;
+}
+
+/* The line of the open one would touch the outline */
+.tabs button.tab:checked:focus-visible {
+  background-color: alpha(white, 0.16);
+  box-shadow: none;
 }
 
 .top entry {
@@ -216,6 +233,106 @@ popover.background.game-menu separator {
   background: alpha(white, 0.12);
 }
 
+/* The main menu, in its two styles */
+popover.background.main-menu > contents {
+  min-width: 270px;
+  padding: 8px;
+  color: white;
+  background: #1f2423;
+  border: 1px solid alpha(white, 0.1);
+  border-radius: 14px;
+}
+
+popover.background.main-menu label {
+  padding: 0;
+  font-size: 14px;
+  font-weight: 400;
+  color: inherit;
+}
+
+popover.background.main-menu label.title {
+  margin: 6px 10px 7px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: alpha(white, 0.65);
+}
+
+popover.background.main-menu label.note {
+  font-size: 13px;
+  color: alpha(white, 0.6);
+}
+
+popover.background.main-menu button {
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 10px;
+  color: white;
+  background: none;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+popover.background.main-menu button:hover { background: alpha(white, 0.1); }
+
+popover.background.main-menu button.choice {
+  min-height: 30px;
+  background: alpha(white, 0.07);
+}
+
+popover.background.main-menu button.choice label { font-size: 13px; }
+popover.background.main-menu button.choice.layout { padding: 9px 6px 7px 6px; }
+popover.background.main-menu button.choice:hover { background: alpha(white, 0.15); }
+
+popover.background.main-menu button.choice:checked {
+  color: #111;
+  background: white;
+}
+
+popover.background.main-menu button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+
+popover.background.main-menu button.choice:focus-visible { outline-offset: 1px; }
+
+popover.background.main-menu .line {
+  min-height: 36px;
+  padding: 0 4px 0 10px;
+}
+
+popover.background.main-menu .line button.choice {
+  min-height: 28px;
+  margin-left: -8px;
+  padding: 0 8px;
+  background: none;
+}
+
+popover.background.main-menu .line button.choice:hover,
+popover.background.main-menu .line button.choice:checked {
+  color: white;
+  background: alpha(white, 0.18);
+}
+
+popover.background.main-menu .orders { padding: 2px 0 6px 0; }
+popover.background.main-menu .foot { padding-left: 10px; }
+popover.background.main-menu .foot button { min-height: 30px; padding: 0 8px; }
+popover.background.main-menu .foot button label { font-size: 13px; }
+
+popover.background.main-menu switch {
+  background: alpha(white, 0.18);
+  border: none;
+  box-shadow: none;
+}
+
+popover.background.main-menu switch:checked { background: #4f9d6b; }
+popover.background.main-menu switch > slider { background: white; }
+
+popover.background.main-menu separator {
+  min-height: 1px;
+  margin: 7px 4px;
+  background: alpha(white, 0.12);
+}
+
 /* The reports of ProtonDB */
 .reports {
   color: white;
@@ -290,22 +407,181 @@ popover.background.game-menu separator {
 .reports .quiet { font-size: 13px; color: alpha(white, 0.6); }
 .reports .caution { font-size: 13px; color: #f0c05a; }
 
-.reports .proton-game {
-  padding: 10px 0;
-  border-bottom: 1px solid alpha(white, 0.09);
+/* The versions of Proton: groups of rows */
+.reports .versions {
+  background: alpha(white, 0.07);
+  border-radius: 12px;
 }
 
-.reports .body button.filter {
-  padding: 6px 12px;
-  font-weight: 600;
-  color: alpha(white, 0.72);
+.reports .versions > .version {
+  min-height: 42px;
+  padding: 10px 14px;
   background: none;
   border-radius: 0;
 }
 
-.reports .body button.filter:checked {
+.reports .versions > .version:not(:first-child) { border-top: 1px solid alpha(white, 0.08); }
+
+.reports .switcher {
+  padding: 4px;
+  background: alpha(white, 0.07);
+  border-radius: 10px;
+}
+
+.reports .body button.tab {
+  min-height: 32px;
+  padding: 0 16px;
+  font-weight: 600;
+  color: alpha(white, 0.8);
+  background: none;
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+.reports .body button.tab:hover { background: alpha(white, 0.1); }
+
+.reports .body button.tab:checked,
+.reports .body button.strong {
+  color: #111;
+  background: white;
+}
+
+.reports .body button.strong:hover { background: alpha(white, 0.85); }
+
+.reports .body button.trash {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  color: alpha(white, 0.65);
+}
+
+.reports .body button.trash:hover,
+.reports .body button.trash:focus-visible {
+  color: #ff938c;
+  background: alpha(#ff938c, 0.15);
+}
+
+.reports .versions > .version:hover { background: alpha(white, 0.05); }
+
+.reports .body button.more-games {
+  min-height: 0;
+  padding: 1px 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A cover is narrower than the square of its image */
+.reports .small-cover { margin: 0 -5px; }
+
+.reports .tag {
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: alpha(white, 0.13);
+  border-radius: 6px;
+}
+
+.reports .tag.newest { background: #3f7d56; }
+
+.reports .versions .row-cover { margin: 0 -8px; }
+
+.reports .body .versions menubutton > button {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+}
+
+.reports .body entry {
+  min-height: 38px;
   color: white;
-  box-shadow: inset 0 -2px white;
+  background: alpha(white, 0.07);
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.reports .body entry:focus-within { outline: 2px solid white; }
+
+/* The preferences, whose rows are of libadwaita */
+.preferences-panel {
+  background: #101413;
+  border-left: 1px solid alpha(white, 0.12);
+}
+
+.preferences .page-name {
+  margin-left: 6px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.preferences .categories { padding: 12px 12px 6px 12px; }
+
+.preferences button.category {
+  min-width: 0;
+  padding: 8px 12px;
+  font-weight: 400;
+  color: alpha(white, 0.8);
+  background: none;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.preferences button.category:hover { background: alpha(white, 0.07); }
+
+.preferences button.category:checked {
+  font-weight: 600;
+  color: white;
+  background: alpha(white, 0.14);
+}
+
+.preferences button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+
+.preferences list,
+.preferences row {
+  color: white;
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.preferences list { border: none; }
+
+.preferences list > row {
+  margin: 0;
+  border: none;
+  border-bottom: 1px solid alpha(white, 0.09);
+}
+
+.preferences row.activatable:hover { background: alpha(white, 0.05); }
+
+.preferences row.destructive-action,
+.preferences row.destructive-action label { color: #ff938c; }
+
+.preferences row:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+
+/* The description of a group, which is not the body of a page */
+.preferences label.body { padding: 0; }
+.preferences label link { color: #8fd3b0; }
+
+.preferences switch {
+  background: alpha(white, 0.18);
+  border: none;
+  outline-color: transparent;
+  box-shadow: none;
+}
+
+.preferences switch:checked { background: #4f9d6b; }
+.preferences switch > slider { background: white; }
+
+.preferences popover > contents {
+  color: white;
+  background: #2b2f2e;
+  border: 1px solid alpha(white, 0.1);
 }
 
 /* What the buttons of the controller do */

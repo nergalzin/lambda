@@ -11,6 +11,7 @@ use crate::dates;
 use crate::online::protondb::Rating;
 use crate::online::protondb_reports::{self, GameReports, LaunchOption, Report};
 use crate::online::{Failure, Services, steam_id};
+use crate::ui::directions;
 use crate::ui::item::GameItem;
 
 /// Every card has many widgets: not all of them at once
@@ -464,8 +465,9 @@ impl ProtonDbPage {
                     (line.has_css_class("launch-option") && line.focus_child().is_some())
                         .then_some(line)
                 });
-                if let Some(line) = line {
-                    line.child_focus(direction);
+                // The buttons of a line, and then the header bar, as in the other pages
+                if !line.is_some_and(|line| line.child_focus(direction)) {
+                    directions::move_focus(&self.widget, direction);
                 }
                 return;
             }

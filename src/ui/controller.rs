@@ -9,8 +9,10 @@ use gtk::{gdk, glib};
 
 use crate::gamepad::{Action, Event, Family, Input};
 use crate::settings::{HintMode, HintStyle, Layout};
+use crate::ui::directions;
 use crate::ui::game_menu;
 use crate::ui::hints::{Context, hints};
+use crate::ui::preferences::Preferences;
 use crate::ui::tabs::Shown;
 use crate::ui::window::MainWindow;
 
@@ -139,8 +141,31 @@ impl MainWindow {
                     }
                 }
             }
-            // The rest is about the pages, not about what is open over them
-            _ if !self.in_a_page() || self.in_other_page() => {}
+            Action::PreviousSource | Action::NextSource
+                if self.in_a_page() && self.current_preferences().is_some() =>
+            {
+                let step = if action == Action::NextSource { 1 } else { -1 };
+                if let Some(preferences) = self.current_preferences() {
+                    preferences.step(step);
+                }
+            }
+            Action::PreviousSource | Action::NextSource
+                if self.in_a_page()
+                    && self.pages.visible_child_name().as_deref() == Some("proton") =>
+            {
+                let step = if action == Action::NextSource { 1 } else { -1 };
+                self.proton_page.step(step);
+            }
+            Action::PreviousSource | Action::NextSource
+                if self.in_a_page() && self.is_in_proton_games() =>
+            {
+                let step = if action == Action::NextSource { 1 } else { -1 };
+                self.proton_games.step(step);
+            }
+            // The rest is about the library, not about what is open over them
+            _ if !self.in_a_page()
+                || self.in_other_page()
+                || self.current_preferences().is_some() => {}
             Action::Search => self.set_searching(!self.top.is_searching()),
             Action::PreviousSource => self.step_source(-1),
             Action::NextSource => self.step_source(1),
@@ -177,6 +202,20 @@ impl MainWindow {
         })
     }
 
+    fn current_preferences(&self) -> Option<Rc<Preferences>> {
+        self.open_preferences.borrow().clone()
+    }
+
+    /// The focus, when it is in a menu that stays open.
+    pub(super) fn menu_focus(&self) -> Option<gtk::Widget> {
+        self.open_menu().and_then(|_| self.focus_widget())
+    }
+
+    fn is_in_proton_games(&self) -> bool {
+        self.current_preferences().is_none()
+            && self.pages.visible_child_name().as_deref() == Some("proton-games")
+    }
+
     fn in_a_page(&self) -> bool {
         self.open_menu().is_none() && self.window.visible_dialog().is_none()
     }
@@ -203,10 +242,18 @@ impl MainWindow {
             dialog.child_focus(direction);
             return;
         }
+        if let Some(preferences) = self.current_preferences() {
+            preferences.move_focus(direction);
+            return;
+        }
         if self.in_other_page() {
             match self.pages.visible_child_name().as_deref() {
-                Some("proton") => move_in_order(&self.proton_page.widget, direction),
-                Some("proton-games") => move_in_order(&self.proton_games.widget, direction),
+                Some("proton") => {
+                    directions::move_focus(&self.proton_page.widget, direction);
+                }
+                Some("proton-games") => {
+                    directions::move_focus(&self.proton_games.widget, direction);
+                }
                 _ => self.protondb_page.move_focus(direction),
             }
             return;
@@ -343,12 +390,8 @@ impl MainWindow {
                 menu.popdown();
             }
         } else if let Some(dialog) = self.window.visible_dialog() {
-            // The preferences have pages inside
-            let preferences = dialog.downcast_ref::<adw::PreferencesDialog>();
-            if !preferences.is_some_and(|preferences| preferences.pop_subpage()) {
-                dialog.close();
-            }
-        } else if self.in_other_page() {
+            dialog.close();
+        } else if self.in_other_page() || self.current_preferences().is_some() {
             self.leave_page();
         } else if self.top.is_searching() {
             self.set_searching(false);
@@ -537,6 +580,12 @@ impl MainWindow {
         if self.window.visible_dialog().is_some() {
             return Context::Dialog;
         }
+        if self.current_preferences().is_some() {
+            return Context::Preferences;
+        }
+        if self.is_in_proton_games() {
+            return Context::Protons;
+        }
         if self.in_other_page() {
             return Context::Page;
         }
@@ -548,20 +597,5 @@ impl MainWindow {
         } else {
             Context::Library { on_game }
         }
-    }
-}
-
-/// Every button of a page, in the order they are read.
-fn move_in_order(page: &adw::ToolbarView, direction: gtk::DirectionType) {
-    let direction = match direction {
-        gtk::DirectionType::Up | gtk::DirectionType::Left => gtk::DirectionType::TabBackward,
-        _ => gtk::DirectionType::TabForward,
-    };
-    // At the ends it stays where it is
-    let focus = page.root().and_then(|root| root.focus());
-    if !page.child_focus(direction)
-        && let Some(focus) = focus
-    {
-        focus.grab_focus();
     }
 }

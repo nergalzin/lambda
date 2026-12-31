@@ -234,9 +234,8 @@ impl ImageDialog {
                 this.dialog.close();
                 if let Some(window) = this.window.upgrade() {
                     let preferences = window.preferences();
-                    preferences
-                        .dialog
-                        .set_visible_page(&preferences.online.page);
+                    preferences.show(&preferences.online.page);
+                    preferences.grab_focus();
                 }
             }
         ));
@@ -355,6 +354,15 @@ impl ImageDialog {
         self.generation.set(generation);
         self.next.take();
         self.found.borrow_mut().clear();
+        if self.pictures.focus_child().is_some() {
+            // GTK would give it to what is left, and scroll the next list to it
+            let button = if self.covers.is_active() {
+                &self.covers
+            } else {
+                &self.backgrounds
+            };
+            button.grab_focus();
+        }
         self.pictures.remove_all();
         // Another list starts at its top
         self.scrolled.vadjustment().set_value(0.0);

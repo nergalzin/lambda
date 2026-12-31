@@ -20,7 +20,7 @@ pub struct Top {
 }
 
 impl Top {
-    pub fn new(add: &gio::Menu, menu: &gio::Menu) -> Self {
+    pub fn new(add: &gio::Menu) -> Self {
         let tabs = Tabs::new();
         let search = gtk::SearchEntry::builder()
             .placeholder_text("Search by name or developer")
@@ -58,8 +58,14 @@ impl Top {
             .css_classes(["flat"])
             .build();
         let add = menu_button("list-add-symbolic", "Add Games", add);
-        let menu = menu_button("open-menu-symbolic", "Main Menu", menu);
-        menu.set_primary(true);
+        // What it opens is made by the window
+        let menu = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .tooltip_text("Main Menu")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .primary(true)
+            .build();
 
         let content = gtk::Box::builder().css_classes(["top"]).spacing(2).build();
         content.append(&gtk::WindowControls::new(gtk::PackType::Start));

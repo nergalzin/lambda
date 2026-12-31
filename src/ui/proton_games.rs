@@ -14,6 +14,7 @@ use crate::online::steam_id;
 use crate::proton;
 use crate::ui::game_menu;
 use crate::ui::item::GameItem;
+use crate::ui::proton_page::{COLORS, dot};
 use crate::ui::window::{MainWindow, Undo};
 
 const NARROW: i32 = 600;
@@ -63,11 +64,21 @@ struct State {
     is_open: bool,
     problem: Option<String>,
     default: String,
+    default_color: Option<usize>,
     tools: Vec<(Tool, String)>,
+    /// The place of each one of `tools` in the page of the versions, which gives its color
+    colors: Vec<Option<usize>>,
     /// By game: its version, when it is one of `tools`, and its name
     chosen: HashMap<String, (Option<usize>, String)>,
     /// Games that do not use any
     native: HashSet<String>,
+}
+
+/// The games of one version, as they were when it was asked. They stay in the page after a change.
+pub(super) struct Only {
+    pub id: String,
+    pub name: String,
+    pub games: HashSet<(Launcher, String)>,
 }
 
 struct Row {
@@ -76,7 +87,11 @@ struct Row {
     id: String,
     widget: gtk::Box,
     button: gtk::MenuButton,
+    /// The name and the button, side by side or not
+    info: gtk::Box,
     label: gtk::Label,
+    dot: gtk::DrawingArea,
+    color: Rc<Cell<Option<(f64, f64, f64)>>>,
 }
 
 pub struct ProtonGames {
@@ -84,6 +99,11 @@ pub struct ProtonGames {
     pub about: gtk::Label,
     pub filters: Vec<(Option<Launcher>, gtk::ToggleButton)>,
     pub manage: gtk::Button,
+    /// Goes back to every game
+    pub clear: gtk::Button,
+    only: RefCell<Option<Only>>,
+    top: gtk::Box,
+    pub search: gtk::SearchEntry,
     list: gtk::Box,
     back: gtk::Button,
     rows: RefCell<Vec<Row>>,
@@ -109,17 +129,25 @@ impl ProtonGames {
             .title_widget(&adw::WindowTitle::new("", ""))
             .build();
         header.pack_start(&back);
-        let title = label("Proton of Your Games", &["game-title"]);
+        let title = label("Proton", &["game-title"]);
         let about = label("", &["about"]);
-        for label in [&title, &about] {
-            label.set_wrap(true);
-            label.set_xalign(0.5);
-            label.set_justify(gtk::Justification::Center);
-        }
-        let tools = gtk::Box::builder().spacing(4).build();
+        about.set_wrap(true);
+        about.set_ellipsize(pango::EllipsizeMode::None);
+        let text = column(4);
+        text.set_hexpand(true);
+        text.append(&title);
+        text.append(&about);
+        let tools = gtk::Box::builder()
+            .hexpand(false)
+            .valign(gtk::Align::End)
+            .css_classes(["switcher"])
+            .build();
         let mut filters: Vec<(Option<Launcher>, gtk::ToggleButton)> = Vec::new();
         for launcher in [None, Some(Launcher::Steam), Some(Launcher::Heroic)] {
-            let content = gtk::Box::builder().spacing(7).build();
+            let content = gtk::Box::builder()
+                .spacing(7)
+                .halign(gtk::Align::Center)
+                .build();
             if let Some(launcher) = launcher {
                 content.append(&launcher.icon());
             }
@@ -128,7 +156,8 @@ impl ProtonGames {
             )));
             let button = gtk::ToggleButton::builder()
                 .child(&content)
-                .css_classes(["filter"])
+                .css_classes(["tab"])
+                .hexpand(true)
                 .active(launcher.is_none())
                 .build();
             if let Some((_, first)) = filters.first() {
@@ -139,11 +168,35 @@ impl ProtonGames {
         }
         header.pack_end(&manage);
         let list = column(0);
+        list.add_css_class("versions");
+        list.set_overflow(gtk::Overflow::Hidden);
+        let top = gtk::Box::builder().spacing(16).build();
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text("Search")
+            .width_chars(10)
+            .max_width_chars(14)
+            .valign(gtk::Align::End)
+            .build();
+        top.append(&text);
+        top.append(&search);
+        top.append(&tools);
         let body = column(18);
         body.add_css_class("body");
-        body.append(&title);
-        body.append(&about);
-        body.append(&tools);
+        body.append(&top);
+        let content = gtk::Box::builder().spacing(8).build();
+        let version = gtk::Label::builder()
+            .ellipsize(pango::EllipsizeMode::Middle)
+            .build();
+        content.append(&version);
+        content.append(&gtk::Image::from_icon_name("window-close-symbolic"));
+        let clear = gtk::Button::builder()
+            .child(&content)
+            .tooltip_text("Show Every Version")
+            .halign(gtk::Align::Start)
+            .visible(false)
+            .css_classes(["strong"])
+            .build();
+        body.append(&clear);
         body.append(&list);
         let clamp = adw::Clamp::builder().maximum_size(820).child(&body).build();
         let scrolled = gtk::ScrolledWindow::builder()
@@ -174,6 +227,10 @@ impl ProtonGames {
             about,
             filters,
             manage,
+            clear,
+            only: RefCell::default(),
+            top,
+            search,
             list,
             back,
             rows: RefCell::default(),
@@ -182,6 +239,31 @@ impl ProtonGames {
             generation: Cell::default(),
             wanted: RefCell::default(),
         });
+        this.clear.connect_clicked(glib::clone!(
+            #[weak]
+            this,
+            move |_| {
+                this.set_only(None);
+                this.sync();
+                this.back.grab_focus();
+            }
+        ));
+        this.search.connect_search_changed(glib::clone!(
+            #[weak]
+            this,
+            move |_| this.sync()
+        ));
+        this.search.connect_stop_search(glib::clone!(
+            #[weak]
+            this,
+            move |search| {
+                if search.text().is_empty() {
+                    let _ = this.widget.activate_action("win.go-back", None);
+                } else {
+                    search.set_text("");
+                }
+            }
+        ));
         for (launcher, button) in &this.filters {
             let launcher = *launcher;
             button.connect_toggled(glib::clone!(
@@ -207,13 +289,32 @@ impl ProtonGames {
         Some((row.button.clone(), row.label.label().into()))
     }
 
+    /// With the buttons on the back of a controller.
+    pub(super) fn step(&self, step: i32) {
+        let filters = self.filters.iter().map(|(_, filter)| filter);
+        let filters: Vec<_> = filters.filter(|filter| filter.get_visible()).collect();
+        let current = filters.iter().position(|filter| filter.is_active());
+        let next = current.unwrap_or(0) as i32 + step;
+        if let Some(filter) = usize::try_from(next)
+            .ok()
+            .and_then(|next| filters.get(next))
+        {
+            filter.set_active(true);
+            filter.grab_focus();
+        }
+    }
+
     fn set_width(&self, width: i32) {
+        let is_narrow = width < NARROW;
+        let orientation = if is_narrow {
+            gtk::Orientation::Vertical
+        } else {
+            gtk::Orientation::Horizontal
+        };
+        self.top.set_orientation(orientation);
         for row in &*self.rows.borrow() {
-            row.widget.set_orientation(if width < NARROW {
-                gtk::Orientation::Vertical
-            } else {
-                gtk::Orientation::Horizontal
-            });
+            row.info.set_orientation(orientation);
+            row.info.set_spacing(if is_narrow { 4 } else { 12 });
         }
     }
 
@@ -230,13 +331,37 @@ impl ProtonGames {
     }
 
     /// Show what the launchers have.
+    fn set_only(&self, only: Option<Only>) {
+        let label = self.clear.child().and_then(|content| content.first_child());
+        if let (Some(only), Some(label)) = (&only, label.and_downcast::<gtk::Label>()) {
+            label.set_label(&only.name);
+        }
+        self.clear.set_visible(only.is_some());
+        // Back goes there
+        self.manage.set_visible(only.is_none());
+        self.only.replace(only);
+    }
+
+    /// The version whose games are shown, if it is only one.
+    pub(super) fn only_id(&self) -> Option<String> {
+        self.only.borrow().as_ref().map(|only| only.id.clone())
+    }
+
     fn sync(&self) {
+        let only = self.only.borrow();
+        let wanted = self.search.text().trim().to_lowercase();
+        let mut versions = HashSet::new();
         let mut visible = 0;
         for row in &*self.rows.borrow() {
             let states = self.states.borrow();
             let state = states.get(&row.launcher);
             let is_native = state.is_none_or(|state| state.native.contains(&row.id));
-            let is_shown = self.shown.get().is_none_or(|shown| shown == row.launcher);
+            let is_shown = self.shown.get().is_none_or(|shown| shown == row.launcher)
+                && row.item.game().name.to_lowercase().contains(&wanted)
+                && only.as_ref().is_none_or(|only| {
+                    let game = (row.launcher, row.id.clone());
+                    only.games.contains(&game)
+                });
             row.widget.set_visible(is_shown && !is_native);
             visible += u32::from(is_shown && !is_native);
             let is_ready = state.is_some_and(|state| !state.is_open && state.problem.is_none());
@@ -249,10 +374,22 @@ impl ProtonGames {
             } else {
                 row.label.remove_css_class("caution");
             }
-            drop(states);
+            let place = state.and_then(|state| match state.chosen.get(&row.id) {
+                Some((place, _)) => state.colors.get((*place)?).copied().flatten(),
+                None => state.default_color,
+            });
+            row.color
+                .set(place.map(|place| COLORS[place % COLORS.len()]));
+            row.dot.set_visible(place.is_some());
+            row.dot.queue_draw();
             let text = self.text(row.launcher, &row.id);
-            row.label.set_label(&text);
+            let all = state.into_iter().flat_map(|state| &state.tools);
+            row.label
+                .set_label(&short(&text, all.map(|(_, name)| name.as_str())));
             row.button.set_tooltip_text(Some(&text));
+            if is_shown && !is_native {
+                versions.insert(text);
+            }
         }
         let states = self.states.borrow();
         let known = Launcher::ALL
@@ -272,11 +409,35 @@ impl ProtonGames {
         }
         self.about.set_label(&if !problems.is_empty() {
             problems.join("\n")
+        } else if visible == 0 && !wanted.is_empty() {
+            "No game has this name.".into()
+        } else if let Some(only) = only.as_ref().filter(|_| wanted.is_empty()) {
+            let of_launcher = |(launcher, _): &&(Launcher, String)| {
+                self.shown.get().is_none_or(|shown| shown == *launcher)
+            };
+            let all = only.games.iter().filter(of_launcher).count();
+            let games = if all == 1 { "game" } else { "games" };
+            match all - (visible as usize).min(all) {
+                0 => format!("{all} {games} with {}.", only.name),
+                1 => format!(
+                    "{all} {games} with {}. 1 is hidden or not in your library.",
+                    only.name
+                ),
+                others => format!(
+                    "{all} {games} with {}. {others} are hidden or not in your library.",
+                    only.name
+                ),
+            }
         } else if visible == 0 {
             let name = self.shown.get().map_or("Steam or Heroic", Launcher::name);
             format!("There are no games of {name} that use Proton in your library.")
         } else {
-            "Choose the version each game uses.".into()
+            let of = |count: usize, one: &str| match count {
+                1 => format!("1 {one}"),
+                many => format!("{many} {one}s"),
+            };
+            let (games, versions) = (of(visible as usize, "game"), of(versions.len(), "version"));
+            format!("{games}, {versions}")
         });
     }
 }
@@ -285,12 +446,26 @@ impl MainWindow {
     /// Every game, with the focus in one of them if it is said.
     pub fn show_proton_games(self: &Rc<Self>, game_id: Option<&str>) {
         let page = &self.proton_games;
+        page.set_only(None);
+        page.search.set_text("");
         page.wanted.replace(game_id.map(str::to_owned));
         if game_id.is_some() {
             page.filters[0].1.set_active(true);
         }
         self.pages.set_visible_child_name("proton-games");
         page.back.grab_focus();
+        self.update_hints();
+        self.load_proton_games();
+    }
+
+    pub(super) fn show_games_of_version(self: &Rc<Self>, only: Only) {
+        let page = &self.proton_games;
+        page.set_only(Some(only));
+        page.search.set_text("");
+        page.wanted.take();
+        page.filters[0].1.set_active(true);
+        self.pages.set_visible_child_name("proton-games");
+        page.clear.grab_focus();
         self.update_hints();
         self.load_proton_games();
     }
@@ -433,27 +608,29 @@ impl MainWindow {
         launcher: Launcher,
         id: String,
     ) -> (Row, gtk::Image) {
-        let picture = gtk::Image::builder().pixel_size(48).build();
+        let picture = gtk::Image::builder()
+            .pixel_size(60)
+            .css_classes(["row-cover"])
+            .build();
         let name = label(&item.game().name, &["with"]);
-        let place = gtk::Box::builder().spacing(6).build();
-        place.append(&launcher.icon());
-        place.append(&label(launcher.name(), &["details"]));
-        let text = column(4);
-        text.set_valign(gtk::Align::Center);
-        text.set_hexpand(true);
-        text.append(&name);
-        text.append(&place);
-        let game = gtk::Box::builder().spacing(12).hexpand(true).build();
-        game.append(&picture);
-        game.append(&text);
-
+        let title = gtk::Box::builder()
+            .spacing(9)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        title.append(&launcher.icon());
+        title.append(&name);
+        let color = Rc::default();
+        let dot = dot(Rc::clone(&color));
         let current = label("", &[]);
         current.set_hexpand(true);
-        current.set_width_chars(20);
-        current.set_max_width_chars(36);
+        let version = gtk::Box::builder().spacing(9).build();
+        version.append(&dot);
+        version.append(&current);
         let button = gtk::MenuButton::builder()
-            .child(&current)
+            .child(&version)
             .always_show_arrow(true)
+            .halign(gtk::Align::Start)
             .valign(gtk::Align::Center)
             .build();
         button.update_property(&[gtk::accessible::Property::Label(&format!(
@@ -472,19 +649,25 @@ impl MainWindow {
                 button.set_popover(menu.as_ref());
             }
         ));
+        let info = gtk::Box::builder().spacing(12).hexpand(true).build();
+        info.append(&title);
+        info.append(&button);
         let widget = gtk::Box::builder()
-            .spacing(10)
-            .css_classes(["proton-game"])
+            .spacing(14)
+            .css_classes(["version"])
             .build();
-        widget.append(&game);
-        widget.append(&button);
+        widget.append(&picture);
+        widget.append(&info);
         let row = Row {
             item,
             launcher,
             id,
             widget,
             button,
+            info,
             label: current,
+            dot,
+            color,
         };
         (row, picture)
     }
@@ -620,6 +803,10 @@ fn steam_state(steam: &std::path::Path, tools: &[proton::Tool], is_open: bool) -
             .iter()
             .map(|tool| (Tool::Steam(tool.id.clone()), tool.name.clone()))
             .collect(),
+        colors: (0..tools.len()).map(Some).collect(),
+        default_color: default
+            .as_deref()
+            .and_then(|id| tools.iter().position(|tool| tool.id == id)),
         ..State::default()
     }
 }
@@ -638,7 +825,15 @@ fn heroic_state(root: &std::path::Path, tools: &[proton::Tool], is_open: bool) -
         (id, (position, one.name))
     });
     let default = heroic_proton::default(root);
+    let color = |version: &Version| {
+        tools.iter().position(|tool| {
+            let folder = tool.folder.as_deref();
+            folder.is_some_and(|folder| version.is_in(folder))
+        })
+    };
     State {
+        colors: versions.iter().map(color).collect(),
+        default_color: default.as_ref().and_then(color),
         is_open,
         default: default_name(default.as_ref().map(|version| version.name.as_str())),
         chosen: chosen.collect(),
@@ -648,6 +843,17 @@ fn heroic_state(root: &std::path::Path, tools: &[proton::Tool], is_open: bool) -
             .collect(),
         ..State::default()
     }
+}
+
+/// Without what does not tell two versions apart.
+fn short<'a>(name: &str, all: impl Iterator<Item = &'a str>) -> String {
+    let cut = |name: &str| {
+        name.replace(&format!("-{}", std::env::consts::ARCH), "")
+            .replace(" (steam linux runtime)", "")
+    };
+    let short = cut(name);
+    let is_alone = all.filter(|one| cut(one) == short).count() < 2;
+    if is_alone { short } else { name.to_owned() }
 }
 
 fn default_name(name: Option<&str>) -> String {
@@ -668,4 +874,23 @@ fn label(text: &str, classes: &[&str]) -> gtk::Label {
         .ellipsize(pango::EllipsizeMode::End)
         .css_classes(classes.to_vec())
         .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_cut_only_when_they_stay_different() {
+        let arch = std::env::consts::ARCH;
+        let ge = format!("GE-Proton11-20-{arch}");
+        let slr = "proton-cachyos-11.0 (steam linux runtime)";
+        let all = [ge.as_str(), slr];
+        assert_eq!(short(&ge, all.into_iter()), "GE-Proton11-20");
+        assert_eq!(short(slr, all.into_iter()), "proton-cachyos-11.0");
+        let default = format!("Default ({ge})");
+        assert_eq!(short(&default, all.into_iter()), "Default (GE-Proton11-20)");
+        let both = [slr, "proton-cachyos-11.0"];
+        assert_eq!(short(slr, both.into_iter()), slr);
+    }
 }

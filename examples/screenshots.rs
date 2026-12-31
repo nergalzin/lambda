@@ -94,6 +94,30 @@ fn main() {
     shot("stage");
     ui.leave_controller();
 
+    // The main menu is another surface, with its own picture
+    for (style, name) in [(1, "menu-compact"), (0, "menu-panel")] {
+        let preferences = ui.preferences();
+        preferences.menu.set_selected(style);
+        act("win.back-to-library", None);
+        ui.top.menu.popup();
+        pump(600);
+        gtk::prelude::GtkWindowExt::set_focus_visible(&ui.window, false);
+        pump(300);
+        let menu = ui.top.menu.popover().unwrap();
+        let (width, height) = (menu.width(), menu.height());
+        let snapshot = gtk::Snapshot::new();
+        let paintable = gtk::WidgetPaintable::new(Some(&menu));
+        paintable.snapshot(&snapshot, width.into(), height.into());
+        let area = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+        let node = snapshot.to_node().expect("the menu is drawn");
+        let texture = menu.renderer().unwrap().render_texture(node, Some(&area));
+        texture
+            .save_to_png(folder.join(format!("{name}.png")))
+            .unwrap();
+        menu.popdown();
+        pump(300);
+    }
+
     ui.set_layout(Layout::Split);
     act("win.select", Some("heroic_gog_regent"));
     shot("split");
@@ -113,13 +137,6 @@ fn main() {
     pump(1500);
     shot("reports");
     act("win.back-to-library", None);
-    let guide = ui.show_guide();
-    shot("guide");
-    guide.dialog.force_close();
-    wait("the guide to close", || {
-        ui.window.visible_dialog().is_none()
-    });
-
     ui.is_steam_running.set(|| false);
     ui.is_heroic_running.set(|| false);
     protons(&ui.places.home, &ui.places.config);
@@ -132,18 +149,19 @@ fn main() {
     act("win.back-to-library", None);
 
     let preferences = ui.preferences();
-    preferences
-        .dialog
-        .set_visible_page(&preferences.import.page);
+    pump(500);
+    shot("preferences");
+    preferences.show(&preferences.import.page);
     shot("import");
-    preferences
-        .dialog
-        .set_visible_page(&preferences.online.page);
+    preferences.show(&preferences.online.page);
     shot("online");
-    preferences.dialog.force_close();
-    wait("the preferences to close", || {
-        ui.window.visible_dialog().is_none()
-    });
+    preferences.show(&preferences.import.page);
+    preferences.pages.set_visible_child_name("General");
+    preferences.categories[0].set_active(true);
+    preferences.place.set_selected(1);
+    pump(800);
+    shot("panel");
+    act("win.back-to-library", None);
 
     // A collection, with the other symbols
     ui.top
@@ -161,7 +179,7 @@ fn protons(home: &Path, config: &Path) {
         std::fs::write(path, text).unwrap();
     };
     let steam = home.join(".steam/steam");
-    for id in ["GE-Proton11-20", "GE-Proton11-9"] {
+    for id in ["GE-Proton11-20", "GE-Proton11-15", "GE-Proton11-9"] {
         let folder = steam.join("compatibilitytools.d").join(id);
         let text = format!(
             "\"compatibilitytools\" {{ \"compat_tools\" {{ \"{id}\" {{ \"from_oslist\" \"windows\" }} }} }}"

@@ -1,7 +1,7 @@
-//! The versions of Proton in this computer, and the ones of GE-Proton that can be downloaded.
+//! The versions of Proton: the ones in this computer, and the ones that can be installed.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +17,7 @@ use crate::online::ge_proton::{self, Version};
 use crate::proton::{self, Missing, Origin, Tool};
 use crate::proton_files::{self, Step};
 use crate::ui::item::GameItem;
-use crate::ui::proton_games::{Launcher, launcher_of};
+use crate::ui::proton_games::{Launcher, Only, launcher_of};
 use crate::ui::window::MainWindow;
 
 /// The answer of GitHub is good for this long: it takes 60 questions per hour.
@@ -25,6 +25,23 @@ const FRESH: Duration = Duration::from_secs(10 * 60);
 const FEW: usize = 6;
 const NAMES: usize = 3;
 const VALVE: usize = 3;
+/// Narrower than this, the tabs are under the title and the rows have no covers
+const NARROW: f64 = 620.0;
+/// Of each version, in the bar and beside its name
+pub(super) const COLORS: [(f64, f64, f64); 12] = [
+    (0.50, 0.70, 0.90),
+    (0.44, 0.76, 0.64),
+    (0.85, 0.65, 0.40),
+    (0.88, 0.48, 0.48),
+    (0.65, 0.55, 0.82),
+    (0.84, 0.82, 0.42),
+    (0.31, 0.72, 0.79),
+    (0.88, 0.56, 0.75),
+    (0.56, 0.75, 0.35),
+    (0.71, 0.54, 0.42),
+    (0.48, 0.53, 0.88),
+    (0.66, 0.71, 0.76),
+];
 /// How often the files of Steam are read while the page is open
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
@@ -42,7 +59,32 @@ struct Installed {
     is_default: bool,
     is_heroic_default: bool,
     can_remove: bool,
+    /// Without it, nobody knows which games use it
+    is_known: bool,
 }
+
+impl Installed {
+    fn is_chosen(&self) -> bool {
+        !self.apps.is_empty() || !self.heroic.is_empty()
+    }
+
+    fn is_a_default(&self) -> bool {
+        self.is_default || self.is_heroic_default
+    }
+
+    /// The number of the ones of Valve that can go, which only Steam removes.
+    fn removed_by_steam(&self) -> Option<&'static str> {
+        let app = proton::valve_app(&self.tool.id)?;
+        (self.tool.origin == Origin::Valve && !self.is_a_default()).then_some(app)
+    }
+
+    fn is_left_over(&self) -> bool {
+        self.is_known && !self.is_chosen() && (self.can_remove || self.removed_by_steam().is_some())
+    }
+}
+
+/// Its size and its color.
+type Part = (u64, (f64, f64, f64));
 
 struct Download {
     id: String,
@@ -70,6 +112,24 @@ pub struct ProtonPage {
     pub about: gtk::Label,
     /// One card for each version, and what can be done with it
     pub cards: gtk::Box,
+    /// What is installed, and what can be
+    pub tabs: [gtk::ToggleButton; 2],
+    /// The room each version takes
+    bar: gtk::DrawingArea,
+    parts: Rc<RefCell<Vec<Part>>>,
+    /// The version that stands out in the bar, and what is said of it
+    marked: Rc<Cell<Option<usize>>>,
+    pub caption: gtk::Label,
+    /// The version whose button gets the focus when the page is ready
+    pub(super) wanted: RefCell<Option<String>>,
+    /// The buttons that show all the games of a version
+    more_games: RefCell<Vec<(String, gtk::Button)>>,
+    installed: RefCell<Vec<Installed>>,
+    is_narrow: Cell<bool>,
+    /// Of the rows, hidden when it is narrow
+    covers: RefCell<Vec<gtk::Box>>,
+    /// The ones of Valve still to be removed. Steam asks about one at a time
+    leaving: RefCell<VecDeque<&'static str>>,
     back: gtk::Button,
     pub refresh: gtk::Button,
     pages: gtk::Stack,
@@ -108,15 +168,59 @@ impl ProtonPage {
         header.pack_end(&refresh);
         let title = label("Proton Versions", &["game-title"]);
         let about = label("", &["about"]);
-        for label in [&title, &about] {
-            label.set_xalign(0.5);
-            label.set_justify(gtk::Justification::Center);
+        let text = column(4);
+        text.set_hexpand(true);
+        text.append(&title);
+        text.append(&about);
+        let tabs = ["Installed", "Available"].map(|name| {
+            gtk::ToggleButton::builder()
+                .label(name)
+                .css_classes(["tab"])
+                .build()
+        });
+        tabs[1].set_group(Some(&tabs[0]));
+        tabs[0].set_active(true);
+        let switcher = gtk::Box::builder()
+            .homogeneous(true)
+            .hexpand(false)
+            .valign(gtk::Align::End)
+            .css_classes(["switcher"])
+            .build();
+        for tab in &tabs {
+            switcher.append(tab);
         }
+        let top = gtk::Box::builder().spacing(16).build();
+        top.append(&text);
+        top.append(&switcher);
+        let parts: Rc<RefCell<Vec<Part>>> = Rc::default();
+        let marked: Rc<Cell<Option<usize>>> = Rc::default();
+        let bar = gtk::DrawingArea::builder().content_height(10).build();
+        // It keeps its height without a text
+        let caption = gtk::Label::builder()
+            .label(" ")
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["quiet"])
+            .build();
+        let room = column(6);
+        room.append(&bar);
+        room.append(&caption);
+        bar.bind_property("visible", &room, "visible").build();
+        bar.set_draw_func(glib::clone!(
+            #[strong]
+            parts,
+            #[strong]
+            marked,
+            move |_, context, width, height| {
+                let (width, height) = (width.into(), height.into());
+                draw_parts(context, &parts.borrow(), marked.get(), width, height);
+            }
+        ));
         let cards = column(10);
         let body = column(18);
         body.add_css_class("body");
-        body.append(&title);
-        body.append(&about);
+        body.append(&top);
+        body.append(&room);
         body.append(&cards);
         let clamp = adw::Clamp::builder().maximum_size(820).child(&body).build();
         let scrolled = gtk::ScrolledWindow::builder()
@@ -129,7 +233,19 @@ impl ProtonPage {
         let widget = adw::ToolbarView::new();
         widget.add_css_class("reports");
         widget.add_top_bar(&header);
-        widget.set_content(Some(&pages));
+        let sized = adw::BreakpointBin::builder()
+            .width_request(300)
+            .height_request(200)
+            .child(&pages)
+            .build();
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            NARROW,
+            adw::LengthUnit::Px,
+        ));
+        let vertical = gtk::Orientation::Vertical.to_value();
+        narrow.add_setter(&top, "orientation", Some(&vertical));
+        widget.set_content(Some(&sized));
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(glib::clone!(
             #[weak]
@@ -145,10 +261,21 @@ impl ProtonPage {
             }
         ));
         widget.add_controller(keys);
-        Rc::new(Self {
+        let this = Rc::new(Self {
             widget,
             about,
             cards,
+            tabs,
+            bar,
+            parts,
+            marked,
+            caption,
+            wanted: RefCell::default(),
+            more_games: RefCell::default(),
+            installed: RefCell::default(),
+            is_narrow: Cell::default(),
+            covers: RefCell::default(),
+            leaving: RefCell::default(),
             back,
             refresh,
             pages,
@@ -162,7 +289,64 @@ impl ProtonPage {
             watching: Cell::default(),
             versions: RefCell::default(),
             download: RefCell::default(),
-        })
+        });
+        for (is_narrow, signal) in [(true, "apply"), (false, "unapply")] {
+            narrow.connect_local(
+                signal,
+                false,
+                glib::clone!(
+                    #[weak]
+                    this,
+                    #[upgrade_or]
+                    None,
+                    move |_| {
+                        this.is_narrow.set(is_narrow);
+                        for covers in &*this.covers.borrow() {
+                            covers.set_visible(!is_narrow);
+                        }
+                        None
+                    }
+                ),
+            );
+        }
+        sized.add_breakpoint(narrow);
+        this
+    }
+
+    /// Make one version stand out, or none.
+    fn mark(&self, place: Option<usize>) {
+        self.marked.set(place);
+        let installed = self.installed.borrow();
+        let text = place.and_then(|place| installed.get(place)).map(|one| {
+            let games = match one.apps.len() + one.heroic.len() {
+                1 => "1 game".to_owned(),
+                many => format!("{many} games"),
+            };
+            format!(
+                "{}: {}, {games}",
+                one.tool.name,
+                glib::format_size(one.size)
+            )
+        });
+        self.caption.set_label(text.as_deref().unwrap_or(" "));
+        self.bar.queue_draw();
+    }
+
+    fn unmark(&self, place: usize) {
+        if self.marked.get() == Some(place) {
+            self.mark(None);
+        }
+    }
+
+    fn shows_available(&self) -> bool {
+        self.tabs[1].is_active()
+    }
+
+    /// With the buttons on the back of a controller.
+    pub(super) fn step(&self, step: i32) {
+        let tab = &self.tabs[usize::from(step > 0)];
+        tab.set_active(true);
+        tab.grab_focus();
     }
 
     pub fn is_loading(&self) -> bool {
@@ -174,7 +358,8 @@ impl ProtonPage {
     }
 
     pub(super) fn grab_focus(&self) {
-        if !self.cards.child_focus(gtk::DirectionType::TabForward) {
+        let tab = &self.tabs[usize::from(self.shows_available())];
+        if !tab.grab_focus() {
             self.back.grab_focus();
         }
     }
@@ -188,6 +373,39 @@ impl ProtonPage {
     fn add(&self, widget: &impl IsA<gtk::Widget>) {
         self.cards.append(widget);
     }
+
+    /// Rows that belong together, with a title when there is more than one group.
+    fn add_group(&self, title: Option<&str>, rows: Vec<gtk::Box>) {
+        if rows.is_empty() {
+            return;
+        }
+        if let Some(title) = title {
+            self.add(&label(title, &["heading", "group"]));
+        }
+        let group = column(0);
+        group.add_css_class("versions");
+        group.set_overflow(gtk::Overflow::Hidden);
+        for row in rows {
+            group.append(&row);
+        }
+        self.add(&group);
+    }
+
+    fn buttons(&self) -> Vec<gtk::Button> {
+        fn find(widget: &gtk::Widget, found: &mut Vec<gtk::Button>) {
+            let mut child = widget.first_child();
+            while let Some(widget) = child {
+                child = widget.next_sibling();
+                match widget.downcast::<gtk::Button>() {
+                    Ok(button) => found.push(button),
+                    Err(other) => find(&other, found),
+                }
+            }
+        }
+        let mut found = Vec::new();
+        find(self.cards.upcast_ref(), &mut found);
+        found
+    }
 }
 
 impl MainWindow {
@@ -195,6 +413,8 @@ impl MainWindow {
         self.proton_page.show_all.set(false);
         self.proton_page.show_all_valve.set(false);
         self.proton_page.asked.take();
+        self.proton_page.leaving.take();
+        self.proton_page.tabs[0].set_active(true);
         let from_games = self.pages.visible_child_name().as_deref() == Some("proton-games");
         self.proton_page.from_games.set(from_games);
         self.pages.set_visible_child_name("proton");
@@ -253,6 +473,7 @@ impl MainWindow {
                         let (apps, is_default) = users.unwrap_or_default();
                         Installed {
                             size: tool.folder.as_deref().map_or(0, proton_files::size),
+                            is_known,
                             can_remove: is_known
                                 && !is_default
                                 && !is_heroic_default
@@ -294,54 +515,215 @@ impl MainWindow {
 
     fn fill_proton_page(self: &Rc<Self>, found: Option<(Vec<Installed>, Vec<Missing>)>) {
         let page = &self.proton_page;
-        let had_focus = self.pages.visible_child_name().as_deref() == Some("proton")
+        page.pages.set_visible_child_name("versions");
+        let is_found = found.is_some();
+        let (installed, missing) = found.unwrap_or_default();
+        page.installed.replace(installed);
+        page.missing.replace(missing);
+        self.draw_proton_page();
+        page.tabs[0]
+            .parent()
+            .inspect(|tabs| tabs.set_visible(is_found));
+        if !is_found {
+            page.about.set_label("The library of Steam was not found.");
+            while let Some(child) = page.cards.first_child() {
+                page.cards.remove(&child);
+            }
+        }
+    }
+
+    /// The tab that is open, with what is already known.
+    pub(super) fn draw_proton_page(self: &Rc<Self>) {
+        let page = &self.proton_page;
+        let is_here = self.pages.visible_child_name().as_deref() == Some("proton")
             && self.window.visible_dialog().is_none();
+        // The button in the same place has the focus after this
+        let focused = page.buttons().iter().position(|button| button.has_focus());
+        let on_tab = page.tabs.iter().any(|tab| tab.has_focus());
         while let Some(child) = page.cards.first_child() {
             page.cards.remove(&child);
         }
-        page.pages.set_visible_child_name("versions");
-        let Some((installed, missing)) = found else {
-            page.about.set_label("The library of Steam was not found.");
-            return;
-        };
+        page.covers.take();
+        page.bars.take();
+        page.more_games.take();
+        page.mark(None);
+        let installed = page.installed.borrow().clone();
         let versions = page.versions.borrow().clone();
         let ids: Vec<_> = installed.iter().map(|one| one.tool.id.as_str()).collect();
-        let is_online = self.settings.borrow().online.ge_proton;
         let new = match &versions {
             Some((_, Ok(versions))) => ge_proton::newer(versions, &ids).cloned(),
             _ => None,
         };
-        page.about.set_label(&match (&versions, &new) {
-            (Some((_, Ok(_))), Some(new)) => format!("{} is available.", new.tag),
-            (Some((_, Ok(_))), None) => "You have the newest GE-Proton.".into(),
+        let total = installed.iter().map(|one| one.size).sum();
+        let mut about = vec![format!(
+            "{} installed, {}",
+            installed.len(),
+            glib::format_size(total)
+        )];
+        about.extend(match (&versions, &new) {
+            (Some((_, Ok(_))), Some(new)) => Some(format!("{} is available", new.tag)),
+            (Some((_, Ok(_))), None) => Some("You have the newest GE-Proton".into()),
             (Some((_, Err(_))), _) => {
-                "Couldn't look for new versions of GE-Proton. Try again later.".into()
+                Some("Couldn't look for new versions of GE-Proton. Try again later".into())
             }
-            (None, _) => "The ones your games can use.".into(),
+            (None, _) => None,
         });
+        page.about.set_label(&about.join(" · "));
 
-        // The same version can have been installed with another name for its folder
-        let has = |version: &Version| {
-            installed.iter().any(|one| {
-                let folder = one.tool.folder.as_deref().and_then(|path| path.file_name());
-                one.tool.id == version.id || folder.is_some_and(|name| *name == *version.id)
-            })
-        };
-        if let Some(new) = new.as_ref().filter(|new| !has(new)) {
-            page.add(&label("New", &["heading", "group"]));
-            page.add(&self.version_card(new));
+        let shows_available = page.shows_available();
+        page.bar.set_visible(!shows_available && total > 0);
+        if shows_available {
+            self.add_available(&installed, new.as_ref());
+        } else {
+            self.add_installed(&installed, new.as_ref());
         }
-        page.add(&label("In this computer", &["heading", "group"]));
+        let wanted = page.wanted.take().filter(|_| is_here);
+        let more_games = page.more_games.borrow();
+        let wanted = wanted.and_then(|id| more_games.iter().find(|(one, _)| *one == id));
+        if let Some((_, button)) = wanted {
+            button.grab_focus();
+        } else if is_here && !on_tab {
+            let buttons = page.buttons();
+            let next = focused.and_then(|place| buttons.get(place).or(buttons.last()));
+            if !next.is_some_and(|button| button.grab_focus()) {
+                page.grab_focus();
+            }
+        }
+    }
+
+    fn add_installed(self: &Rc<Self>, installed: &[Installed], new: Option<&Version>) {
+        let page = &self.proton_page;
+        if let Some(new) = new.filter(|new| !has(installed, new)) {
+            page.add_group(Some("New"), vec![self.version_card(new)]);
+            page.add(&label("In this computer", &["heading", "group"]));
+        }
+        let colors = COLORS.iter().cycle();
+        let parts = installed.iter().zip(colors);
+        let parts = parts.map(|(one, color)| (one.size, *color)).collect();
+        page.parts.replace(parts);
+        page.bar.queue_draw();
+        self.add_left_over(installed);
         if installed.is_empty() {
             page.add(&label("None yet.", &["details"]));
         }
+        let newest = match &*page.versions.borrow() {
+            Some((_, Ok(versions))) => versions.iter().find(|version| !version.is_bad).cloned(),
+            _ => None,
+        };
         let names = self.launcher_names();
-        for one in &installed {
-            page.add(&self.installed_card(one, &names));
+        let mut pictures = Vec::new();
+        let rows = installed.iter().zip(COLORS.iter().cycle()).enumerate();
+        let rows = rows.map(|(place, (one, color))| {
+            let is_newest = newest
+                .as_ref()
+                .is_some_and(|newest| has(std::slice::from_ref(one), newest));
+            let row = self.installed_card(one, *color, is_newest, &names, &mut pictures);
+            self.mark_with(&row, place);
+            row
+        });
+        page.add_group(None, rows.collect());
+        let covers = self.covers.clone();
+        glib::spawn_future_local(async move {
+            for (id, picture) in pictures {
+                if picture.root().is_none() {
+                    return;
+                }
+                let cover = match covers.cached(&id) {
+                    Some(cover) => cover,
+                    None => covers.load(&id).await,
+                };
+                picture.set_paintable(cover.as_ref().or(covers.placeholder()));
+            }
+        });
+    }
+
+    /// The version stands out while the pointer or the focus is in its row.
+    fn mark_with(&self, row: &gtk::Box, place: usize) {
+        let page = &self.proton_page;
+        let pointer = gtk::EventControllerMotion::new();
+        pointer.connect_enter(glib::clone!(
+            #[weak]
+            page,
+            move |_, _, _| page.mark(Some(place))
+        ));
+        pointer.connect_leave(glib::clone!(
+            #[weak]
+            page,
+            move |_| page.unmark(place)
+        ));
+        row.add_controller(pointer);
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_enter(glib::clone!(
+            #[weak]
+            page,
+            move |_| page.mark(Some(place))
+        ));
+        focus.connect_leave(glib::clone!(
+            #[weak]
+            page,
+            move |_| page.unmark(place)
+        ));
+        row.add_controller(focus);
+    }
+
+    /// The end of the list of games, which opens all of them.
+    fn more_games(self: &Rc<Self>, one: &Installed, others: usize) -> gtk::Button {
+        let more = gtk::Button::builder()
+            .label(format!("and {others} more"))
+            .valign(gtk::Align::Start)
+            .css_classes(["more-games"])
+            .build();
+        let name = format!("All the games with {}", one.tool.name);
+        more.set_tooltip_text(Some(&name));
+        more.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[strong]
+            one,
+            move |_| {
+                let steam = one.apps.iter().map(|app| (Launcher::Steam, app.clone()));
+                let heroic = one.heroic.iter().map(|app| (Launcher::Heroic, app.clone()));
+                this.show_games_of_version(Only {
+                    id: one.tool.id.clone(),
+                    name: one.tool.name.clone(),
+                    games: steam.chain(heroic).collect(),
+                });
+            }
+        ));
+        let mut all = self.proton_page.more_games.borrow_mut();
+        all.push((one.tool.id.clone(), more.clone()));
+        more
+    }
+
+    /// What can go without changing any game.
+    fn add_left_over(self: &Rc<Self>, installed: &[Installed]) {
+        let left: Vec<_> = installed.iter().filter(|one| one.is_left_over()).collect();
+        let size = left.iter().map(|one| one.size).sum::<u64>();
+        if size == 0 {
+            return;
         }
-        self.add_missing(missing);
-        page.add(&label("GE-Proton", &["heading", "group"]));
-        if !is_online {
+        let free = button(&format!("Free Up {}…", glib::format_size(size)));
+        free.add_css_class("strong");
+        let left: Vec<Installed> = left.into_iter().cloned().collect();
+        let names: Vec<_> = left.iter().map(|one| one.tool.name.as_str()).collect();
+        let title = match left.len() {
+            1 => "1 version that no game chose".to_owned(),
+            many => format!("{many} versions that no game chose"),
+        };
+        let row = card(&title, &[&names.join(", ")], &[free.clone().upcast()]);
+        free.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| {
+                this.ask_free_up(&left);
+            }
+        ));
+        self.proton_page.add_group(None, vec![row]);
+    }
+
+    fn add_available(self: &Rc<Self>, installed: &[Installed], new: Option<&Version>) {
+        let page = &self.proton_page;
+        if !self.settings.borrow().online.ge_proton {
             let turn_on = button("Turn On");
             turn_on.connect_clicked(glib::clone!(
                 #[weak(rename_to = this)]
@@ -352,51 +734,58 @@ impl MainWindow {
                     this.load_proton_versions(true);
                 }
             ));
-            page.add(&card(
+            let row = card(
                 "Look for new versions",
-                &["It asks GitHub for the list, every time you open this page. Nothing about you or your games is sent."],
+                &[
+                    "It asks GitHub for the list, every time you open this page. Nothing about you or your games is sent.",
+                ],
                 &[turn_on.upcast()],
-            ));
+            );
+            page.add_group(Some("GE-Proton"), vec![row]);
         }
-        if let Some((_, Ok(versions))) = &versions {
-            let others: Vec<_> = versions
+        if let Some((_, Ok(versions))) = &*page.versions.borrow() {
+            let mut others: Vec<_> = versions
                 .iter()
-                .filter(|version| !has(version) && new.as_ref() != Some(version))
+                .filter(|version| !has(installed, version))
                 .collect();
+            // The new one is the first
+            others.sort_by_key(|version| Some(*version) != new);
             let shown = if page.show_all.get() {
                 others.len()
             } else {
                 FEW
             };
-            for version in others.iter().take(shown) {
-                page.add(&self.version_card(version));
-            }
+            let rows = others.iter().take(shown);
+            let rows = rows.map(|version| self.version_card(version)).collect();
+            page.add_group(Some("GE-Proton"), rows);
             if others.len() > shown {
-                let more = button("Show More");
-                more.set_halign(gtk::Align::Center);
-                more.connect_clicked(glib::clone!(
-                    #[weak(rename_to = this)]
-                    self,
-                    move |_| {
-                        this.proton_page.show_all.set(true);
-                        this.load_proton_versions(false);
-                    }
-                ));
-                page.add(&more);
+                self.add_more(|page| &page.show_all);
             }
         }
-        if had_focus {
-            page.grab_focus();
-        }
+        self.add_missing();
+    }
+
+    fn add_more(self: &Rc<Self>, all: fn(&ProtonPage) -> &Cell<bool>) {
+        let more = button("Show More");
+        more.set_halign(gtk::Align::Center);
+        more.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| {
+                all(&this.proton_page).set(true);
+                this.draw_proton_page();
+            }
+        ));
+        self.proton_page.add(&more);
     }
 
     /// The names of the games, by how each launcher calls them.
-    fn launcher_names(&self) -> HashMap<Launcher, HashMap<String, String>> {
+    fn launcher_names(&self) -> HashMap<Launcher, Names> {
         let mut names = HashMap::from(Launcher::ALL.map(|launcher| (launcher, HashMap::new())));
         for item in self.all.iter::<GameItem>().flatten() {
             if let Some((launcher, id)) = launcher_of(&item) {
                 let names = names.entry(launcher).or_default();
-                names.insert(id, item.game().name.clone());
+                names.insert(id, (item.game().name.clone(), item.id()));
             }
         }
         names
@@ -405,111 +794,154 @@ impl MainWindow {
     fn installed_card(
         self: &Rc<Self>,
         one: &Installed,
-        names: &HashMap<Launcher, HashMap<String, String>>,
+        color: (f64, f64, f64),
+        is_newest: bool,
+        names: &HashMap<Launcher, Names>,
+        pictures: &mut Vec<(String, gtk::Image)>,
     ) -> gtk::Box {
-        let mut facts = vec![match one.tool.origin {
-            Origin::User => "In the folder of Steam",
-            Origin::System => "Installed in the system",
-            Origin::Valve => "From Valve, managed by Steam",
-        }];
-        let size = glib::format_size(one.size);
-        if one.size > 0 {
-            facts.push(&size);
+        let mut facts = Vec::new();
+        match one.tool.origin {
+            Origin::User => {}
+            Origin::System => facts.push("Installed in the system"),
+            Origin::Valve => facts.push("From Valve"),
         }
-        if one.is_default {
-            facts.push("Default of your Steam");
-        }
-        if one.is_heroic_default {
-            facts.push("Default of your Heroic");
+        if !one.is_known {
+            facts.push("Couldn't read which games use it");
+        } else if !one.is_chosen() && !one.is_a_default() {
+            facts.push("No game chose it");
         }
         let facts = facts.join(" · ");
         let used = [
-            (
-                Launcher::Steam,
-                used_by(&one.apps, &names[&Launcher::Steam]),
-            ),
-            (
-                Launcher::Heroic,
-                used_by(&one.heroic, &names[&Launcher::Heroic]),
-            ),
+            (Launcher::Steam, &one.apps),
+            (Launcher::Heroic, &one.heroic),
         ];
+        let covers = gtk::Box::builder()
+            .valign(gtk::Align::Center)
+            .visible(!self.proton_page.is_narrow.get())
+            .build();
+        let ids = used
+            .iter()
+            .flat_map(|(launcher, apps)| shown_games(apps, &names[launcher]))
+            .take(NAMES);
+        for (_, id) in ids {
+            let picture = gtk::Image::builder()
+                .pixel_size(42)
+                .css_classes(["small-cover"])
+                .build();
+            covers.append(&picture);
+            pictures.push((id.clone(), picture));
+        }
         let used: Vec<_> = used
             .into_iter()
-            .filter_map(|(launcher, users)| Some((launcher, users?)))
+            .filter_map(|(launcher, apps)| {
+                Some((launcher, apps, used_by(apps, &names[&launcher])?))
+            })
             .collect();
-        let users: Vec<_> = used.iter().map(|(_, users)| users.as_str()).collect();
+        let users: Vec<_> = used.iter().map(|(.., users)| users.as_str()).collect();
         let users = (!users.is_empty()).then(|| users.join(", "));
-        let mut buttons = Vec::new();
-        if one.can_remove {
-            let remove = button("Remove…");
-            remove.connect_clicked(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                #[strong]
-                one,
-                move |_| {
-                    this.ask_remove_proton(&one, users.as_deref());
-                }
-            ));
-            buttons.push(remove.upcast());
-        }
-        let app = proton::valve_app(&one.tool.id).filter(|_| one.tool.origin == Origin::Valve);
-        if let Some(app) = app.filter(|_| !one.is_default && !one.is_heroic_default) {
-            let remove = button("Remove…");
-            remove.connect_clicked(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |_| {
-                    let address = format!("steam://uninstall/{app}");
-                    this.open_in_steam(&address, "Confirm it in the window of Steam");
-                }
-            ));
-            buttons.push(remove.upcast());
-        }
-        let card = card(&one.tool.name, &[&facts], &buttons);
+
+        let lines: &[&str] = if facts.is_empty() { &[] } else { &[&facts] };
+        let card = card(&one.tool.name, lines, &[]);
         if let Some(text) = card.first_child().and_downcast::<gtk::Box>() {
-            for (launcher, users) in used {
-                let line = gtk::Box::builder().spacing(7).margin_top(4).build();
+            for (launcher, apps, users) in used {
+                let line = gtk::Box::builder().spacing(7).build();
                 let icon = launcher.icon();
                 icon.set_valign(gtk::Align::Start);
                 line.append(&icon);
-                line.append(&label(&users, &["details"]));
+                let shown = shown_games(apps, &names[&launcher]);
+                let is_long = apps
+                    .iter()
+                    .filter(|app| names[&launcher].contains_key(*app));
+                if is_long.count() > shown.len() {
+                    let shown: Vec<_> = shown.iter().map(|(name, _)| name.as_str()).collect();
+                    line.append(&label(&shown.join(", "), &["details"]));
+                    line.append(&self.more_games(one, apps.len() - shown.len()));
+                } else {
+                    line.append(&label(&users, &["details"]));
+                }
+                text.append(&line);
+            }
+            let tags = [
+                (is_newest, "Newest", "newest"),
+                (one.is_default, "Default of Steam", "default"),
+                (one.is_heroic_default, "Default of Heroic", "default"),
+            ];
+            let line = gtk::Box::builder().spacing(6).margin_top(3).build();
+            for (_, name, class) in tags.into_iter().filter(|(is_so, ..)| *is_so) {
+                let tag = gtk::Label::builder()
+                    .label(name)
+                    .css_classes(["tag", class])
+                    .build();
+                line.append(&tag);
+            }
+            if line.first_child().is_some() {
                 text.append(&line);
             }
         }
+        let dot = dot(Rc::new(Cell::new(Some(color))));
+        card.prepend(&dot);
+        if covers.first_child().is_some() {
+            card.append(&covers);
+            self.proton_page.covers.borrow_mut().push(covers);
+        }
+        if one.size > 0 {
+            let size = gtk::Label::builder()
+                .label(glib::format_size(one.size))
+                .css_classes(["details"])
+                .build();
+            card.append(&size);
+        }
+        let app = one.removed_by_steam();
+        if !one.can_remove && app.is_none() {
+            // The sizes stay in one column
+            card.append(&gtk::Box::builder().width_request(34).build());
+            return card;
+        }
+        let remove = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .tooltip_text("Remove…")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat", "trash"])
+            .build();
+        let name = format!("Remove {}", one.tool.name);
+        remove.update_property(&[gtk::accessible::Property::Label(&name)]);
+        remove.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[strong]
+            one,
+            move |_| match app {
+                Some(app) => {
+                    this.uninstall_in_steam(app);
+                }
+                None => {
+                    this.ask_remove_proton(&one, users.as_deref());
+                }
+            }
+        ));
+        card.append(&remove);
         card
     }
 
+    fn uninstall_in_steam(&self, app: &str) -> bool {
+        let address = format!("steam://uninstall/{app}");
+        self.open_in_steam(&address, "Confirm it in the window of Steam")
+    }
+
     /// The versions of Valve that can be installed. Steam does it, after asking the user.
-    fn add_missing(self: &Rc<Self>, missing: Vec<Missing>) {
+    fn add_missing(self: &Rc<Self>) {
         let page = &self.proton_page;
-        page.bars.take();
+        let missing = page.missing.borrow().clone();
         let all = page.show_all_valve.get();
-        if !missing.is_empty() {
-            page.add(&label("Valve, through Steam", &["heading", "group"]));
+        let is_shown =
+            |(place, one): &(usize, &Missing)| all || *place < VALVE || one.installing.is_some();
+        let shown = missing.iter().enumerate().filter(is_shown);
+        let rows: Vec<_> = shown.map(|(_, one)| self.missing_card(one)).collect();
+        let is_all = rows.len() == missing.len();
+        page.add_group(Some("Valve, through Steam"), rows);
+        if !is_all {
+            self.add_more(|page| &page.show_all_valve);
         }
-        let mut hidden = false;
-        for (position, one) in missing.iter().enumerate() {
-            if one.installing.is_none() && !all && position >= VALVE {
-                hidden = true;
-                continue;
-            }
-            page.add(&self.missing_card(one));
-        }
-        if hidden {
-            let more = button("Show More");
-            more.set_halign(gtk::Align::Center);
-            more.connect_clicked(glib::clone!(
-                #[weak(rename_to = this)]
-                self,
-                move |_| {
-                    this.proton_page.show_all_valve.set(true);
-                    this.load_proton_versions(false);
-                }
-            ));
-            page.add(&more);
-        }
-        page.missing.replace(missing);
     }
 
     fn missing_card(self: &Rc<Self>, one: &Missing) -> gtk::Box {
@@ -589,6 +1021,12 @@ impl MainWindow {
         // A question is open, or the list is being read
         if page.is_loading() || self.window.visible_dialog().is_some() {
             return;
+        }
+        // The next one, when this one is gone
+        let gone = page.leaving.borrow().front().copied();
+        if gone.is_some_and(|app| now.iter().any(|one| one.app == app)) {
+            page.leaving.borrow_mut().pop_front();
+            self.remove_next_of_valve();
         }
         let place = |list: &[Missing]| -> Vec<_> {
             let places = list.iter();
@@ -760,7 +1198,7 @@ impl MainWindow {
                 self,
                 move |_, response| {
                     if response == "remove" {
-                        this.remove_proton(tool.clone(), games.clone());
+                        this.remove_protons(vec![tool.clone()], games.clone());
                     }
                 }
             ),
@@ -769,9 +1207,71 @@ impl MainWindow {
         Some(dialog)
     }
 
-    fn remove_proton(self: &Rc<Self>, tool: Tool, games: Vec<String>) {
+    fn ask_free_up(self: &Rc<Self>, left: &[Installed]) -> Option<adw::AlertDialog> {
+        let (of_valve, own): (Vec<_>, Vec<_>) = left
+            .iter()
+            .cloned()
+            .partition(|one| one.removed_by_steam().is_some());
+        if !own.is_empty() && (self.is_steam_running.get())() {
+            self.toast("Close Steam first: it may be using them");
+            return None;
+        }
+        let size = |one: &Installed| format!("{}, {}", one.tool.name, glib::format_size(one.size));
+        let mut text = left.iter().map(size).collect::<Vec<_>>().join("\n");
+        text.push_str(
+            "\n\nNo game of Steam or of Heroic chose them. Lambda can't see if another program uses them.",
+        );
+        if !of_valve.is_empty() {
+            text.push_str(
+                "\n\nThe ones from Valve are removed by Steam, which asks about each one. It may need \
+                 them for games without a choice, and then downloads them again.",
+            );
+        }
+        let total = left.iter().map(|one| one.size).sum();
+        let title = format!("Free up {}?", glib::format_size(total));
+        let dialog = adw::AlertDialog::new(Some(&title), Some(&text));
+        dialog.add_responses(&[("cancel", "Cancel"), ("remove", "Remove")]);
+        dialog.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        dialog.set_close_response("cancel");
+        let tools: Vec<_> = own.into_iter().map(|one| one.tool).collect();
+        let apps: VecDeque<_> = of_valve
+            .iter()
+            .filter_map(Installed::removed_by_steam)
+            .collect();
+        dialog.connect_response(
+            None,
+            glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_, response| {
+                    if response != "remove" {
+                        return;
+                    }
+                    this.proton_page.leaving.replace(apps.clone());
+                    if tools.is_empty() {
+                        this.remove_next_of_valve();
+                    } else {
+                        this.remove_protons(tools.clone(), Vec::new());
+                    }
+                }
+            ),
+        );
+        dialog.present(Some(&self.window));
+        Some(dialog)
+    }
+
+    fn remove_next_of_valve(&self) {
+        let next = self.proton_page.leaving.borrow().front().copied();
+        if next.is_some_and(|app| !self.uninstall_in_steam(app)) {
+            self.proton_page.leaving.take();
+        }
+    }
+
+    /// The ones in the folder of Steam, and then the ones of Valve that wait for them.
+    fn remove_protons(self: &Rc<Self>, tools: Vec<Tool>, games: Vec<String>) {
         // It may have been opened while the question was there
         if (self.is_steam_running.get())() {
+            self.proton_page.leaving.take();
             self.toast("Close Steam first: it may be using it");
             return;
         }
@@ -779,6 +1279,7 @@ impl MainWindow {
             .steam_folder()
             .filter(|_| !self.proton_page.is_downloading())
         else {
+            self.proton_page.leaving.take();
             self.toast("Wait for the download to end");
             return;
         };
@@ -791,16 +1292,29 @@ impl MainWindow {
         }
         let this = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let name = tool.name.clone();
-            let done = gio::spawn_blocking(move || proton_files::remove(&steam, &tool))
-                .await
-                .unwrap_or_else(|_| Err("unexpected error".into()));
+            let name = match &tools[..] {
+                [tool] => tool.name.clone(),
+                tools => format!("{} versions", tools.len()),
+            };
+            let done = gio::spawn_blocking(move || {
+                tools
+                    .iter()
+                    .try_for_each(|tool| proton_files::remove(&steam, tool))
+            })
+            .await
+            .unwrap_or_else(|_| Err("unexpected error".into()));
             let Some(this) = this.upgrade() else {
                 return;
             };
             match done {
-                Ok(()) => this.toast(&format!("{name} removed")),
-                Err(error) => this.toast(&format!("Couldn't remove {name}: {error}")),
+                Ok(()) => {
+                    this.toast(&format!("{name} removed"));
+                    this.remove_next_of_valve();
+                }
+                Err(error) => {
+                    this.proton_page.leaving.take();
+                    this.toast(&format!("Couldn't remove {name}: {error}"));
+                }
             }
             this.load_proton_versions(false);
         });
@@ -818,14 +1332,30 @@ fn sync_steam_download(bar: &gtk::ProgressBar, text: &gtk::Label, part: Option<f
     });
 }
 
-/// "One, Two and 3 more". Games that are not in the library have no name here.
-fn used_by(apps: &[String], names: &HashMap<String, String>) -> Option<String> {
-    let mut known: Vec<&str> = apps
-        .iter()
-        .filter_map(|app| names.get(app).map(String::as_str))
-        .collect();
+/// The name of each game and its id in the library, by how its launcher calls it.
+type Names = HashMap<String, (String, String)>;
+
+/// The same version can have been installed with another name for its folder.
+fn has(installed: &[Installed], version: &Version) -> bool {
+    installed.iter().any(|one| {
+        let folder = one.tool.folder.as_deref().and_then(|path| path.file_name());
+        one.tool.id == version.id || folder.is_some_and(|name| *name == *version.id)
+    })
+}
+
+fn shown_games<'a>(apps: &[String], names: &'a Names) -> Vec<&'a (String, String)> {
+    let mut known: Vec<_> = apps.iter().filter_map(|app| names.get(app)).collect();
     known.sort_unstable();
     known.truncate(NAMES);
+    known
+}
+
+/// "One, Two and 3 more". Games that are not in the library have no name here.
+fn used_by(apps: &[String], names: &Names) -> Option<String> {
+    let known: Vec<_> = shown_games(apps, names)
+        .into_iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
     let others = apps.len() - known.len();
     let games = if others == 1 { "game" } else { "games" };
     match (known.is_empty(), others) {
@@ -833,6 +1363,60 @@ fn used_by(apps: &[String], names: &HashMap<String, String>) -> Option<String> {
         (true, _) => Some(format!("{others} {games} not in your library")),
         (false, 0) => Some(known.join(", ")),
         (false, _) => Some(format!("{} and {others} more", known.join(", "))),
+    }
+}
+
+/// The mark of a version, in its color. Without one it is empty.
+pub(super) fn dot(color: Rc<Cell<Option<(f64, f64, f64)>>>) -> gtk::DrawingArea {
+    let dot = gtk::DrawingArea::builder()
+        .content_width(11)
+        .content_height(11)
+        .valign(gtk::Align::Center)
+        .build();
+    dot.set_draw_func(move |_, context, width, height| {
+        if let Some(color) = color.get() {
+            draw_parts(context, &[(1, color)], None, width.into(), height.into());
+        }
+    });
+    dot
+}
+
+/// Side by side, each one as wide as its size.
+fn draw_parts(
+    context: &gtk::cairo::Context,
+    parts: &[Part],
+    marked: Option<usize>,
+    width: f64,
+    height: f64,
+) {
+    const GAP: f64 = 3.0;
+    let parts = parts.iter().enumerate();
+    let parts: Vec<_> = parts.filter(|(_, (size, _))| *size > 0).collect();
+    let total: f64 = parts.iter().map(|(_, (size, _))| *size as f64).sum();
+    let free = width - GAP * parts.len().saturating_sub(1) as f64;
+    let mut x = 0.0;
+    for (place, (size, (red, green, blue))) in parts {
+        let part = (free * *size as f64 / total).max(1.0);
+        let radius = 4.0_f64.min(part / 2.0).min(height / 2.0);
+        let (right, bottom) = (x + part - radius, height - radius);
+        context.new_sub_path();
+        for (quarter, (x, y)) in [
+            (right, radius),
+            (right, bottom),
+            (x + radius, bottom),
+            (x + radius, radius),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let start = (quarter as f64 - 1.0) * std::f64::consts::FRAC_PI_2;
+            context.arc(x, y, radius, start, start + std::f64::consts::FRAC_PI_2);
+        }
+        context.close_path();
+        let is_dim = marked.is_some_and(|marked| marked != place);
+        context.set_source_rgba(*red, *green, *blue, if is_dim { 0.2 } else { 1.0 });
+        let _ = context.fill();
+        x += part + GAP;
     }
 }
 
@@ -885,7 +1469,8 @@ mod tests {
 
     #[test]
     fn who_uses_a_version() {
-        let names = ["b", "a", "d", "c"].map(|name| (name.to_owned(), name.to_uppercase()));
+        let names = ["b", "a", "d", "c"]
+            .map(|name| (name.to_owned(), (name.to_uppercase(), name.to_owned())));
         let names = HashMap::from(names);
         let used = |apps: &[&str]| {
             let apps: Vec<_> = apps.iter().map(|app| app.to_string()).collect();

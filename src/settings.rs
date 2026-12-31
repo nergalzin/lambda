@@ -9,6 +9,28 @@ use serde::{Deserialize, Serialize};
 use crate::import::ImportSettings;
 use crate::online::OnlineSettings;
 
+/// How the main menu looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MainMenu {
+    /// With a drawing of each layout, and every order in view
+    #[default]
+    Panel,
+    /// Small, with icons
+    Compact,
+}
+
+/// Where the preferences open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreferencesPlace {
+    /// In the place of the library
+    #[default]
+    Page,
+    /// At its side, without hiding it
+    Panel,
+}
+
 /// When to show what the buttons of the controller do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -77,6 +99,8 @@ pub struct Settings {
     pub exit_after_launch: bool,
     /// One click on a cover plays the game, and not two.
     pub cover_launches_game: bool,
+    pub main_menu: MainMenu,
+    pub preferences: PreferencesPlace,
     pub hint_mode: HintMode,
     pub hint_style: HintStyle,
     pub import: ImportSettings,
@@ -95,6 +119,8 @@ impl Default for Settings {
             check_updates: false,
             exit_after_launch: false,
             cover_launches_game: false,
+            main_menu: MainMenu::Panel,
+            preferences: PreferencesPlace::Page,
             hint_mode: HintMode::Auto,
             hint_style: HintStyle::Auto,
             import: ImportSettings::default(),

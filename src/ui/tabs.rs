@@ -71,7 +71,6 @@ pub struct Tabs {
 impl Tabs {
     pub fn new() -> Rc<Self> {
         let row = gtk::Box::builder()
-            .spacing(6)
             .valign(gtk::Align::Center)
             .css_classes(["tabs"])
             .build();

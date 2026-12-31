@@ -20,9 +20,10 @@ use lambda::import::{Places, Source};
 use lambda::library::Library;
 use lambda::online::Services;
 use lambda::online::steamgriddb::Kind;
-use lambda::settings::{HintStyle, Layout, Settings};
+use lambda::settings::{HintStyle, Layout, MainMenu, PreferencesPlace, Settings};
 use lambda::ui::game_menu;
 use lambda::ui::item::GameItem;
+use lambda::ui::preferences::Preferences;
 use lambda::ui::tabs::Shown;
 use lambda::ui::tile::Tile;
 use lambda::ui::window::MainWindow;
@@ -480,10 +481,8 @@ fn import(ui: &Rc<MainWindow>, root: &Path) {
     assert!(!has("Celeste"));
 
     let preferences = ui.preferences();
-    preferences
-        .dialog
-        .set_visible_page(&preferences.import.page);
-    wait("the preferences", || preferences.dialog.is_mapped());
+    preferences.show(&preferences.import.page);
+    wait("the preferences", || preferences.widget.is_mapped());
     pump(500);
     shot(ui, "import-preferences");
     let removed = &preferences.import.removed;
@@ -517,10 +516,7 @@ fn import(ui: &Rc<MainWindow>, root: &Path) {
     assert!(saved.automatic && !saved.is_enabled(Source::Heroic));
     assert_eq!(saved.locations["faugus"], faugus);
     page.automatic.set_active(false);
-    preferences.dialog.force_close();
-    wait("the preferences to close", || {
-        ui.window.visible_dialog().is_none()
-    });
+    close_preferences(ui, &preferences);
 
     // The launcher is not there anymore: its games stay, and the user is told
     fs::remove_dir_all(&faugus).unwrap();
@@ -957,8 +953,8 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     }
     let preferences = ui.preferences();
     let page = &preferences.online;
-    preferences.dialog.set_visible_page(&page.page);
-    wait("the preferences", || preferences.dialog.is_mapped());
+    preferences.show(&page.page);
+    wait("the preferences", || preferences.widget.is_mapped());
     assert!(
         ![&page.protondb, &page.steam, &page.sgdb]
             .iter()
@@ -996,10 +992,7 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     alert().unwrap().force_close();
     wait("the alert to close", || alert().is_none());
     page.key.set_text("good");
-    preferences.dialog.force_close();
-    wait("the preferences to close", || {
-        ui.window.visible_dialog().is_none()
-    });
+    close_preferences(ui, &preferences);
     assert!(
         server
             .asked()
@@ -1068,10 +1061,7 @@ fn online(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     let preferences = ui.preferences();
     preferences.online.protondb.set_active(false);
     wait("no ratings", || rating("steam_620").is_none());
-    preferences.dialog.force_close();
-    wait("the preferences to close", || {
-        ui.window.visible_dialog().is_none()
-    });
+    close_preferences(ui, &preferences);
 }
 
 fn reports(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
@@ -1115,43 +1105,11 @@ fn reports(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     // What they do, for one line and for all
     let explained = ui.explain("DXVK_FRAME_RATE=60 PROTON_FSR4_UPGRADE=1 gamescope -W 1920 -H 1080 -f -- mangohud %command% -strange");
     pump(400);
-    shot(ui, "guide-line");
+    shot(ui, "launch-options-explained");
     explained.force_close();
     wait("the explanation to close", || {
         ui.window.visible_dialog().is_none()
     });
-    action(ui, "guide", None);
-    wait("the guide", || ui.window.visible_dialog().is_some());
-    pump(500);
-    shot(ui, "guide");
-    ui.window.visible_dialog().unwrap().force_close();
-    wait("the guide to close", || {
-        ui.window.visible_dialog().is_none()
-    });
-    let guide = ui.show_guide();
-    let rows = || {
-        let mut rows = Vec::new();
-        for_each_widget(guide.dialog.upcast_ref(), &mut |widget| {
-            if let Some(row) = widget.downcast_ref::<adw::ActionRow>()
-                && row.is_mapped()
-            {
-                rows.push(row.title().to_string());
-            }
-        });
-        rows
-    };
-    wait("all of them", || rows().len() > 80);
-    guide.search.set_text("CRACKLES sound");
-    wait("the search", || rows() == ["PULSE_LATENCY_MSEC"]);
-    pump(300);
-    shot(ui, "guide-search");
-    guide.search.set_text("nothing like this");
-    wait("no results", || rows().is_empty());
-    guide.dialog.force_close();
-    wait("the guide to close", || {
-        ui.window.visible_dialog().is_none()
-    });
-
     // Nothing is written while Steam is open
     let new = "PROTON_USE_WINED3D=1 %command%";
     let item = ui.find("steam_620").unwrap();
@@ -1209,6 +1167,17 @@ fn reports(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     };
     ui.on_pad(Event::Connected(9, Family::Xbox));
     ui.protondb_page.grab_focus();
+    let start = focus(ui).unwrap();
+    press(Button::DPadUp);
+    press(Button::DPadUp);
+    let back = focus(ui).unwrap();
+    assert_eq!(back.tooltip_text().as_deref(), Some("Back"));
+    press(Button::DPadRight);
+    let site = focus(ui).unwrap();
+    assert!(site != back && site.ancestor(adw::HeaderBar::static_type()).is_some());
+    press(Button::DPadLeft);
+    assert!(back.has_focus());
+    start.grab_focus();
     let is_card = || focus(ui).is_some_and(|focus| focus.has_css_class("report"));
     for _ in 0..4 {
         press(Button::DPadDown);
@@ -1226,6 +1195,8 @@ fn reports(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     };
     press(Button::DPadDown);
     assert!(on("Apply…"));
+    press(Button::DPadRight);
+    assert!(on("Apply…"), "the end of the line");
     press(Button::DPadLeft);
     assert!(on("Copy"));
     press(Button::DPadDown);
@@ -1405,6 +1376,8 @@ fn background(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     dialog.backgrounds.set_active(true);
     dialog.search.set_text("Portal 2");
     wait("the images again", || count() == 3 && loaded());
+    // They have no place before the page is shown
+    pump(300);
 
     // With a controller
     ui.on_pad(Event::Connected(7, Family::Xbox));
@@ -1437,8 +1410,7 @@ fn background(ui: &Rc<MainWindow>, root: &Path, server: &Server) {
     let preferences = ui.preferences();
     preferences.online.update.emit_clicked();
     wait("the update", || preferences.online.update.is_visible());
-    preferences.dialog.force_close();
-    wait("the preferences to close", closed);
+    close_preferences(ui, &preferences);
     assert_eq!(fs::read(&art).unwrap(), STILL);
 
     // A cover changes the tile, and leaves the background
@@ -1599,19 +1571,18 @@ fn proton_versions(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     let texts = || labels(page.widget.upcast_ref());
     let has = |text: &str| texts().iter().any(|label| label == text);
     let button = |card: &str, text: &str| -> Option<gtk::Button> {
-        let mut cards = Vec::new();
-        let mut child = page.cards.first_child();
-        while let Some(widget) = child {
-            child = widget.next_sibling();
-            cards.push(widget);
-        }
-        let card = cards
+        let card = descendants_with(page.cards.upcast_ref(), "version")
             .into_iter()
             .find(|widget| labels(widget).iter().any(|label| label == card))?;
         descendants::<gtk::Button>(&card)
             .into_iter()
-            .find(|button| button.label().as_deref() == Some(text))
+            .find(|button| {
+                button.label().as_deref() == Some(text)
+                    || button.tooltip_text().as_deref() == Some(text)
+            })
     };
+    let [installed, available] = &page.tabs;
+    let about = |end: &str| page.about.label().ends_with(end);
     let ready = || wait("the versions", || !page.is_loading());
     server.asked();
     lambda::proton::write(steam, "620", Some("GE-Proton11-9")).unwrap();
@@ -1624,16 +1595,23 @@ fn proton_versions(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     assert!(server.asked().is_empty());
     assert!(has("GE-Proton11-20") && has("GE-Proton11-9") && has("Portal 2"));
     assert!(!page.refresh.is_visible());
+    assert!(installed.is_active());
+    available.set_active(true);
+    assert!(!has("GE-Proton11-9"));
     let turn_on = button("Look for new versions", "Turn On").unwrap();
     turn_on.emit_clicked();
     wait("the new version", || {
-        page.about.label() == "GE-Proton11-30 is available."
+        about(" · GE-Proton11-30 is available")
     });
     pump(400);
     shot(ui, "versions");
     assert_eq!(server.asked().len(), 1);
     assert!(has("Its author says not to use this one"));
     assert!(button("GE-Proton11-29", "Install").is_none());
+    // The new one is in both
+    installed.set_active(true);
+    assert!(button("GE-Proton11-30", "Install").is_some());
+    available.set_active(true);
 
     // The ones of Valve, which Steam installs
     static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -1660,24 +1638,26 @@ fn proton_versions(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     pump(300);
     shot(ui, "versions-valve");
     state(4, 100);
-    wait("the end", || button("Proton Hotfix", "Remove…").is_some());
+    wait("the end", || !has("Proton Hotfix"));
+    installed.set_active(true);
     button("Proton Hotfix", "Remove…").unwrap().emit_clicked();
     assert_eq!(opened(), ["steam://uninstall/2180100"]);
     fs::remove_file(&manifest).unwrap();
-    wait("it to go", || button("Proton Hotfix", "Install").is_some());
+    wait("it to go", || !has("Proton Hotfix"));
+    available.set_active(true);
+    assert!(button("Proton Hotfix", "Install").is_some());
 
     // The answer is kept for a while
     action(ui, "back-to-library", None);
     action(ui, "proton-versions", None);
     ready();
     assert!(server.asked().is_empty());
+    assert!(installed.is_active());
 
     button("GE-Proton11-30", "Install").unwrap().emit_clicked();
     let arch = std::env::consts::ARCH;
     let new = format!("GE-Proton11-30-{arch}");
-    wait("the download", || {
-        page.about.label() == "You have the newest GE-Proton."
-    });
+    wait("the download", || about(" · You have the newest GE-Proton"));
     assert!(!page.is_downloading() && has(&new));
     assert!(steam.join("compatibilitytools.d").join(&new).is_dir());
     pump(400);
@@ -1704,6 +1684,65 @@ fn proton_versions(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
     assert!(!steam.join("compatibilitytools.d/GE-Proton11-9").exists());
     assert_eq!(lambda::proton::read(steam, "620").unwrap().game, None);
 
+    // The ones no game chose go together, first the ones of Lambda and then the ones of Valve
+    lambda::proton::write(steam, "620", Some("GE-Proton11-20")).unwrap();
+    state(4, 100);
+    action(ui, "refresh-proton", None);
+    ready();
+    wait("the one of Valve", || has("Proton Hotfix"));
+    let free = || {
+        let buttons = descendants::<gtk::Button>(page.cards.upcast_ref());
+        let mut buttons = buttons.into_iter();
+        buttons.find(|button| {
+            button
+                .label()
+                .is_some_and(|text| text.starts_with("Free Up"))
+        })
+    };
+    pump(300);
+    shot(ui, "versions-free");
+    ui.is_steam_running.set(|| true);
+    free().unwrap().emit_clicked();
+    pump(200);
+    assert!(ui.window.visible_dialog().is_none());
+    ui.is_steam_running.set(|| false);
+    for answer in ["cancel", "remove"] {
+        free().unwrap().emit_clicked();
+        let dialog = ui.window.visible_dialog();
+        let dialog = dialog.and_downcast::<adw::AlertDialog>().unwrap();
+        let body = dialog.body();
+        assert!(
+            body.contains(&new) && body.contains("Proton Hotfix"),
+            "{body}"
+        );
+        assert!(!body.contains("GE-Proton11-20"), "{body}");
+        pump(400);
+        shot(ui, "versions-free-question");
+        assert!(opened().is_empty() && has(&new));
+        dialog.emit_by_name::<()>("response", &[&answer]);
+        dialog.force_close();
+        pump(300);
+    }
+    wait("the versions to go", || !has(&new));
+    assert!(!steam.join("compatibilitytools.d").join(&new).exists());
+    assert!(steam.join("compatibilitytools.d/GE-Proton11-20").exists());
+    wait("Steam to be asked", || !OPENED.lock().unwrap().is_empty());
+    assert_eq!(opened(), ["steam://uninstall/2180100"]);
+    fs::remove_file(&manifest).unwrap();
+    wait("it to go", || !has("Proton Hotfix"));
+    assert!(opened().is_empty() && free().is_none());
+    lambda::proton::write(steam, "620", None).unwrap();
+
+    ui.window.set_default_size(420, 700);
+    pump(500);
+    shot(ui, "versions-narrow");
+    available.set_active(true);
+    pump(300);
+    shot(ui, "versions-narrow-available");
+    ui.window.set_default_size(1170, 795);
+    pump(500);
+    installed.set_active(true);
+
     // With a controller, through every button and back
     let press = |button| {
         ui.on_pad(Event::Button(9, button, true));
@@ -1711,21 +1750,71 @@ fn proton_versions(ui: &Rc<MainWindow>, steam: &Path, server: &Server) {
         pump(60);
     };
     ui.on_pad(Event::Connected(9, Family::Xbox));
-    let last = button("GE-Proton11-28", "Install").unwrap();
-    for _ in 0..8 {
-        if last.has_focus() {
-            break;
-        }
+    press(Button::RightTrigger);
+    assert!(available.is_active() && available.has_focus());
+    // Left and right never leave the line, but for the header bar at the ends of the first one
+    press(Button::DPadRight);
+    assert!(page.refresh.has_focus(), "{:?}", focus(ui));
+    press(Button::DPadRight);
+    assert!(page.refresh.has_focus());
+    press(Button::DPadDown);
+    assert!(available.has_focus(), "{:?}", focus(ui));
+    press(Button::DPadLeft);
+    assert!(installed.has_focus() && available.is_active());
+    press(Button::DPadLeft);
+    let back = focus(ui).unwrap();
+    assert_eq!(back.tooltip_text().as_deref(), Some("Back"));
+    press(Button::DPadRight);
+    assert!(page.refresh.has_focus());
+    press(Button::DPadDown);
+    press(Button::DPadDown);
+    let in_row = focus(ui).unwrap();
+    assert!(in_row.is_ancestor(&page.cards));
+    press(Button::DPadRight);
+    assert!(in_row.has_focus());
+    available.grab_focus();
+    let wanted = button("GE-Proton11-28", "Install").unwrap();
+    let mut seen = false;
+    for _ in 0..12 {
         press(Button::DPadDown);
+        seen |= wanted.has_focus();
     }
-    assert!(last.has_focus());
+    assert!(seen);
+    let last = focus(ui).unwrap();
+    assert!(last.is_ancestor(&page.cards));
     press(Button::DPadDown);
     assert!(last.has_focus(), "it stays at the end");
+    if let Some(more) = last.downcast_ref::<gtk::Button>() {
+        assert_eq!(more.label().as_deref(), Some("Show More"));
+        press(Button::South);
+        wait("the rest", || button("Proton 9.0", "Install").is_some());
+        assert!(
+            focus(ui).unwrap().is_ancestor(&page.cards),
+            "it goes on from there"
+        );
+    }
+    press(Button::LeftTrigger);
+    assert!(installed.is_active() && has("GE-Proton11-20"));
+    press(Button::RightTrigger);
     pump(300);
     shot(ui, "versions-controller");
     assert_eq!(ui.hint_bar.text(), ["A Select", "B Back"]);
     press(Button::East);
     assert!(in_games(ui));
+}
+
+fn descendants_with(widget: &gtk::Widget, class: &str) -> Vec<gtk::Widget> {
+    let mut found = Vec::new();
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        if widget.has_css_class(class) {
+            found.push(widget.clone());
+        } else {
+            found.extend(descendants_with(&widget, class));
+        }
+        child = widget.next_sibling();
+    }
+    found
 }
 
 /// The page with the version of every game, of Steam and of Heroic.
@@ -1739,19 +1828,18 @@ fn proton_games(ui: &Rc<MainWindow>, steam: &Path) {
         let row = sources.iter().find(|(source, _)| *source == Source::Heroic);
         let row = row.unwrap().1.downcast_ref::<adw::ExpanderRow>().unwrap();
         row.set_enable_expansion(enabled);
-        preferences.dialog.force_close();
-        wait("the preferences to close", || {
-            ui.window.visible_dialog().is_none()
-        });
+        close_preferences(ui, &preferences);
     };
     let game = |id: &str, title: &str, platform: &str| {
         json!({"app_name": id, "title": title, "runner": "sideload",
             "install": {"platform": platform}})
     };
-    let games = [
+    let mut games = vec![
         game("w", "Windows Game", "Windows"),
         game("l", "Linux Game", "linux"),
     ];
+    let many = ["m1", "m2", "m3", "m4"];
+    games.extend(many.map(|id| game(id, &format!("Many {id}"), "Windows")));
     fs::create_dir_all(heroic.join("sideload_apps")).unwrap();
     fs::write(
         heroic.join("sideload_apps/library.json"),
@@ -1818,6 +1906,14 @@ fn proton_games(ui: &Rc<MainWindow>, steam: &Path) {
     choose("Windows Game", "GE-Proton11-20");
     says("Windows Game", "GE-Proton11-20");
 
+    page.search.set_text("portal");
+    wait("the search", || text("Windows Game").is_none());
+    assert!(text("Portal 2").is_some());
+    page.search.set_text("nothing");
+    wait("no game", || page.about.label() == "No game has this name.");
+    page.search.set_text("");
+    wait("every game", || text("Windows Game").is_some());
+
     // Each launcher alone
     page.filters[2].1.set_active(true);
     assert!(text("Portal 2").is_none() && text("Windows Game").is_some());
@@ -1852,7 +1948,15 @@ fn proton_games(ui: &Rc<MainWindow>, steam: &Path) {
     press(Button::DPadUp);
     press(Button::South);
     pump(300);
-    assert_eq!(text("Windows Game").as_deref(), Some("wine-11"));
+    says("Windows Game", "wine-11");
+    assert_eq!(
+        ui.hint_bar.text(),
+        ["A Select", "LB RB Launchers", "B Back"]
+    );
+    press(Button::RightTrigger);
+    assert!(page.filters[1].1.is_active() && text("Windows Game").is_none());
+    press(Button::LeftTrigger);
+    assert!(page.filters[0].1.is_active() && text("Windows Game").is_some());
     choose("Windows Game", "GE-Proton11-20");
     ui.window.set_default_size(420, 700);
     pump(500);
@@ -1872,15 +1976,80 @@ fn proton_games(ui: &Rc<MainWindow>, steam: &Path) {
     pump(400);
     shot(ui, "versions-launchers");
     press(Button::East);
-    assert_eq!(
-        ui.pages.visible_child_name().as_deref(),
-        Some("proton-games")
-    );
+    let shown = || ui.pages.visible_child_name().unwrap();
+    assert_eq!(shown(), "proton-games");
+
+    // With many games, the rest are behind a button
+    for id in many {
+        let mut saved = json!({});
+        saved[id] =
+            json!({"wineVersion": {"bin": bin, "name": "GE-Proton11-20", "type": "proton"}});
+        fs::write(
+            heroic.join(format!("GamesConfig/{id}.json")),
+            saved.to_string(),
+        )
+        .unwrap();
+    }
+    page.manage.emit_clicked();
+    let versions = &ui.proton_page;
+    let more = || {
+        let buttons = descendants::<gtk::Button>(versions.cards.upcast_ref());
+        let mut buttons = buttons.into_iter();
+        buttons.find(|button| button.label().as_deref() == Some("and 2 more"))
+    };
+    wait("the versions", || {
+        !versions.is_loading() && more().is_some()
+    });
+    assert_eq!(versions.caption.label(), " ");
+    more().unwrap().grab_focus();
+    pump(300);
+    let caption = versions.caption.label();
+    assert!(caption.starts_with("GE-Proton11-20: "), "{caption}");
+    assert!(caption.ends_with(", 6 games"), "{caption}");
+    shot(ui, "versions-many");
+    ui.window.set_default_size(420, 700);
+    pump(500);
+    shot(ui, "versions-many-narrow");
+    assert_eq!(ui.window.width(), 420);
+    ui.window.set_default_size(1170, 795);
+    pump(500);
+    more().unwrap().grab_focus();
+    press(Button::South);
+    wait("its games", || {
+        page.about.label() == "6 games with GE-Proton11-20."
+    });
+    assert_eq!(shown(), "proton-games");
+    assert!(text("Many m4").is_some() && text("Portal 2").is_some());
+    pump(300);
+    shot(ui, "proton-games-of-version");
+    // A game that changes stays, to take it back
+    choose("Many m4", "Default (wine-11)");
+    says("Many m4", "Default (wine-11)");
+    press(Button::East);
+    assert_eq!(shown(), "proton");
+    wait("the button again", || {
+        let buttons = descendants::<gtk::Button>(versions.cards.upcast_ref());
+        let mut buttons = buttons.into_iter();
+        buttons.any(|button| button.label().as_deref() == Some("and 1 more") && button.has_focus())
+    });
+    press(Button::South);
+    wait("its games", || {
+        page.about.label() == "5 games with GE-Proton11-20."
+    });
+    assert!(text("Many m4").is_none());
+    page.clear.emit_clicked();
+    assert!(text("Many m4").is_some() && page.manage.is_visible());
+    action(ui, "proton-versions", None);
+    wait("the versions", || !versions.is_loading());
+    press(Button::East);
+    assert_eq!(shown(), "proton-games");
     press(Button::East);
     assert!(in_games(ui));
 
     enable(false);
-    for id in ["heroic_sideload_w", "heroic_sideload_l"] {
+    let many = many.map(|id| format!("heroic_sideload_{id}"));
+    let two = ["heroic_sideload_w", "heroic_sideload_l"].map(str::to_owned);
+    for id in two.iter().chain(&many) {
         action(ui, "remove", Some(id));
     }
     fs::remove_dir_all(heroic).unwrap();
@@ -2073,22 +2242,143 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     wait("the main menu to close", || legend().len() > 2);
     press(Button::East);
     assert!(in_games(ui));
+    for style in [MainMenu::Panel, MainMenu::Compact] {
+        let dialog = ui.preferences();
+        dialog.menu.set_selected(style as u32);
+        assert_eq!(Settings::load(root.join("settings.json")).main_menu, style);
+        close_preferences(ui, &dialog);
+        press(Button::Start);
+        wait("the main menu", || legend().len() == 2);
+        pump(300);
+        let menu = ui.top.menu.popover().unwrap();
+        let find = |text: &str| {
+            let buttons = descendants::<gtk::Button>(menu.upcast_ref());
+            let found = buttons.into_iter().find(|button| {
+                labels(button.upcast_ref())
+                    .iter()
+                    .any(|label| label == text)
+                    || button.tooltip_text().as_deref() == Some(text)
+            });
+            found.unwrap_or_else(|| panic!("{text}"))
+        };
+        // These are chosen with the menu open
+        let in_menu = || focus(ui).is_some_and(|focus| focus.is_ancestor(&menu));
+        find("Split").grab_focus();
+        find("Split").emit_clicked();
+        pump(300);
+        assert_eq!(ui.stage.layout(), Layout::Split);
+        assert!(menu.is_visible() && in_menu(), "{:?}", focus(ui));
+        assert!(
+            find("Split")
+                .downcast::<gtk::ToggleButton>()
+                .unwrap()
+                .is_active()
+        );
+        find("Stage").emit_clicked();
+        pump(300);
+        assert_eq!(ui.stage.layout(), Layout::Stage);
+        if style == MainMenu::Compact {
+            assert!(!find("Z-A").is_mapped());
+            find("Sort").emit_clicked();
+            pump(300);
+        }
+        assert!(find("Z-A").is_mapped());
+        find("Z-A").grab_focus();
+        find("Z-A").emit_clicked();
+        pump(200);
+        assert_eq!(Settings::load(root.join("settings.json")).sort, "z-a");
+        assert!(menu.is_visible() && in_menu());
+        find("Last Played").emit_clicked();
+        // Every button can be reached with the directions
+        let first = find("Stage");
+        first.grab_focus();
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            seen.extend(focus(ui).map(|focus| labels(&focus)).unwrap_or_default());
+            press(Button::DPadDown);
+            assert!(in_menu());
+        }
+        for text in ["Show Hidden", "Proton", "Preferences", "Check for Updates"] {
+            assert!(seen.iter().any(|label| label == text), "{text}: {seen:?}");
+        }
+        find("Show Hidden").emit_clicked();
+        wait("the menu to close", || !menu.is_visible());
+        assert_eq!(ui.top.tabs.selected(), Shown::Hidden);
+        action(ui, "show-hidden", None);
+        pump(200);
+        ui.games.grab_focus();
+    }
+    let dialog = ui.preferences();
+    dialog.menu.set_selected(0);
+    close_preferences(ui, &dialog);
 
     // A dialog
     let dialog = ui.preferences();
     wait("the preferences", || {
-        dialog.dialog.is_mapped() && legend().len() == 2
+        dialog.widget.is_mapped() && legend().len() == 3
     });
     pump(400);
     let before = focus(ui);
+    assert_eq!(before, Some(dialog.categories[0].clone().upcast()));
     press(Button::DPadDown);
-    press(Button::DPadDown);
-    assert_ne!(focus(ui), before);
-    assert!(focus(ui).unwrap().is_ancestor(&dialog.dialog));
+    assert_eq!(dialog.pages.visible_child_name().as_deref(), Some("Import"));
+    press(Button::RightTrigger);
+    press(Button::RightTrigger);
+    assert_eq!(dialog.pages.visible_child_name().as_deref(), Some("Online"));
+    press(Button::LeftTrigger);
+    press(Button::DPadRight);
+    let in_page = || focus(ui).unwrap().is_ancestor(&dialog.pages);
+    assert!(in_page());
+    // To the last row, and it stays there
+    let mut last = focus(ui);
+    for _ in 0..40 {
+        press(Button::DPadDown);
+        assert!(in_page());
+        if focus(ui) == last {
+            break;
+        }
+        last = focus(ui);
+    }
+    pump(300);
+    shot(ui, "controller-import");
+    assert!(focus(ui) == last);
+    press(Button::DPadLeft);
+    assert!(dialog.categories[1].has_focus(), "{:?}", focus(ui));
+    // The removed games are inside of a category
+    dialog.show_removed(ui.removed_games(), |_| false);
     press(Button::East);
-    wait("the preferences to close", || {
-        ui.window.visible_dialog().is_none()
+    assert_eq!(dialog.pages.visible_child_name().as_deref(), Some("Import"));
+    assert!(dialog.widget.is_mapped());
+    ui.window.set_default_size(420, 700);
+    wait("the categories above", || {
+        dialog.categories[0].is_mapped()
+            && dialog.categories[0]
+                .compute_bounds(&dialog.widget)
+                .unwrap()
+                .y()
+                == dialog.categories[1]
+                    .compute_bounds(&dialog.widget)
+                    .unwrap()
+                    .y()
     });
+    dialog.categories[1].grab_focus();
+    press(Button::DPadRight);
+    press(Button::DPadDown);
+    assert!(in_page());
+    pump(300);
+    shot(ui, "preferences-narrow");
+    let bounds = |button: &gtk::ToggleButton| button.compute_bounds(&dialog.widget).unwrap();
+    let (first, last) = (bounds(&dialog.categories[0]), bounds(&dialog.categories[2]));
+    assert!(
+        (first.width() - last.width()).abs() <= 1.0,
+        "they share the width"
+    );
+    let after = dialog.widget.width() as f32 - last.x() - last.width();
+    assert!((first.x() - after).abs() <= 1.0, "{} {after}", first.x());
+    ui.window.set_default_size(1170, 880);
+    pump(500);
+    press(Button::East);
+    assert!(!dialog.widget.is_mapped() && in_games(ui));
     pump(400);
 
     // Cross on a game plays it
@@ -2109,12 +2399,14 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     assert!(!is_shown());
 
     let dialog = ui.preferences();
-    wait("the preferences", || dialog.dialog.is_mapped());
+    wait("the preferences", || dialog.widget.is_mapped());
     dialog.hint_mode.set_selected(1);
     assert!(is_shown());
     dialog.hint_style.set_selected(2);
     assert_eq!(legend()[0], "Cross Select");
+    dialog.layout.grab_focus();
     dialog.layout.set_selected(1);
+    assert!(focus(ui).unwrap().is_ancestor(&dialog.pages));
     assert_eq!(ui.stage.layout(), Layout::Split);
     dialog.check_updates.set_active(true);
     pump(400);
@@ -2125,10 +2417,7 @@ fn controller(ui: &Rc<MainWindow>, root: &Path) {
     assert!(saved.check_updates);
     dialog.check_updates.set_active(false);
     dialog.layout.set_selected(0);
-    dialog.dialog.force_close();
-    wait("the preferences to close", || {
-        ui.window.visible_dialog().is_none()
-    });
+    close_preferences(ui, &dialog);
 }
 
 fn collections(ui: &Rc<MainWindow>, root: &Path) {
@@ -2236,20 +2525,92 @@ fn collections(ui: &Rc<MainWindow>, root: &Path) {
 
 fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path, services: Services) {
     let dialog = ui.preferences();
-    wait("the preferences", || dialog.dialog.is_mapped());
+    wait("the preferences", || dialog.widget.is_mapped());
     pump(400);
     shot(&ui, "preferences");
+    let heights = dialog.categories.iter().map(|button| button.height());
+    assert!(
+        heights.max() < Some(60),
+        "beside the page they are not stretched"
+    );
     dialog.cover_launches_game.set_active(true);
     assert!(Settings::load(root.join("settings.json")).cover_launches_game);
     fs::remove_file(root.join("ran")).unwrap();
+    close_preferences(&ui, &dialog);
     pump(200);
     activate(&ui, "Alpha");
     wait("a click to play", || root.join("ran").exists());
 
     let before = names(&ui);
+    // Beside the library, changing it while they are open
+    let dialog = ui.preferences();
+    let page = || ui.pages.visible_child_name().unwrap();
+    assert_eq!(page(), "preferences");
+    dialog.place.set_selected(1);
+    wait("the panel", || {
+        page() == "library" && dialog.widget.is_mapped()
+    });
+    let settings = Settings::load(root.join("settings.json"));
+    assert_eq!(settings.preferences, PreferencesPlace::Panel);
+    wait("the focus", || {
+        focus(&ui).is_some_and(|focus| focus.is_ancestor(&dialog.pages))
+    });
+    pump(400);
+    shot(&ui, "preferences-panel");
+    let bounds = dialog.widget.compute_bounds(&ui.window).unwrap();
+    let right = (bounds.x() + bounds.width()) as i32;
+    assert!(right == ui.window.width() && bounds.x() as i32 > right / 2);
+    dialog.layout.set_selected(1);
+    assert_eq!(ui.stage.layout(), Layout::Split);
+    pump(400);
+    assert!(focus(&ui).unwrap().is_ancestor(&dialog.pages));
+    shot(&ui, "preferences-panel-split");
+    dialog.layout.set_selected(0);
+    ui.on_pad(Event::Connected(3, Family::Xbox));
+    let press = |button| {
+        ui.on_pad(Event::Button(3, button, true));
+        ui.on_pad(Event::Button(3, button, false));
+        pump(80);
+    };
+    // The library does not react, and the controller comes back from it
+    press(Button::North);
+    assert!(!ui.top.is_searching());
+    ui.games.grab_focus();
+    press(Button::DPadDown);
+    assert!(focus(&ui).unwrap().is_ancestor(&dialog.widget));
+    press(Button::RightTrigger);
+    assert_eq!(dialog.pages.visible_child_name().as_deref(), Some("Import"));
+    ui.window.set_default_size(420, 700);
+    pump(500);
+    assert_eq!(ui.window.width(), 420);
+    shot(&ui, "preferences-panel-narrow");
+    ui.window.set_default_size(1170, 880);
+    pump(500);
+    ui.games.grab_focus();
+    press(Button::East);
+    assert!(!dialog.widget.is_mapped() && in_games(&ui));
+
+    // Over another page, only the panel goes away
+    action(&ui, "proton-games", None);
+    let dialog = ui.preferences();
+    pump(200);
+    assert!(dialog.widget.is_mapped() && page() == "proton-games");
+    press(Button::East);
+    assert!(!dialog.widget.is_mapped() && page() == "proton-games");
+    press(Button::East);
+    assert!(in_games(&ui));
+    ui.on_pad(Event::Disconnected(3));
+    let dialog = ui.preferences();
+    dialog.place.set_selected(0);
+    wait("the page", || {
+        page() == "preferences" && dialog.widget.is_mapped()
+    });
+    close_preferences(&ui, &dialog);
+
+    let dialog = ui.preferences();
     dialog.remove_all.emit_by_name::<()>("activated", &[]);
     wait("an empty library", || {
-        ui.stage.is_empty() && ui.empty.title() == "No Games" && !dialog.dialog.is_mapped()
+        ui.stage.is_empty() && ui.empty.title() == "No Games" && !dialog.widget.is_mapped()
     });
     pump(300);
     shot(&ui, "empty");
@@ -2268,10 +2629,7 @@ fn preferences(app: &adw::Application, ui: Rc<MainWindow>, root: &Path, services
 
     let dialog = ui.preferences();
     dialog.exit_after_launch.set_active(true);
-    dialog.dialog.force_close();
-    wait("the preferences to close", || {
-        ui.window.visible_dialog().is_none()
-    });
+    close_preferences(&ui, &dialog);
     action(&ui, "launch", Some("none"));
     wait("the window to close", || !ui.window.is_visible());
 }
@@ -2302,6 +2660,12 @@ fn current(ui: &MainWindow) -> String {
 fn tile(ui: &MainWindow, id: &str) -> Option<Tile> {
     let mut tiles = ui.games.tiles().into_iter();
     tiles.find(|tile| tile.item().is_some_and(|item| item.id() == id))
+}
+
+fn close_preferences(ui: &MainWindow, preferences: &Preferences) {
+    action(ui, "back-to-library", None);
+    assert_eq!(ui.pages.visible_child_name().as_deref(), Some("library"));
+    assert!(!preferences.widget.is_mapped());
 }
 
 fn in_games(ui: &MainWindow) -> bool {

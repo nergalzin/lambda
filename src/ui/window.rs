@@ -19,7 +19,7 @@ use crate::online::steamgriddb::Kind;
 use crate::platform::{badge, client_command};
 use crate::playtime;
 use crate::query::SortMode;
-use crate::settings::{HintMode, HintStyle, Layout, Settings};
+use crate::settings::{HintMode, HintStyle, Layout, MainMenu, PreferencesPlace, Settings};
 use crate::ui::controller::Controller;
 use crate::ui::editor::{CoverChange, Edit, Editor};
 use crate::ui::games::{Games, sorted};
@@ -27,6 +27,7 @@ use crate::ui::hero::Hero;
 use crate::ui::hints::HintBar;
 use crate::ui::import_page::ImportPage;
 use crate::ui::item::GameItem;
+use crate::ui::main_menu::main_menu;
 use crate::ui::online::CoverJob;
 use crate::ui::preferences::Preferences;
 use crate::ui::proton_games::{Launcher, ProtonGames, launcher_of};
@@ -59,6 +60,9 @@ pub(super) enum Undo {
     HeroicProton(String, Option<serde_json::Value>),
 }
 
+/// The narrowest the window can be
+const PANEL_WIDTH: i32 = 360;
+
 pub struct MainWindow {
     pub window: adw::ApplicationWindow,
     pub stage: Stage,
@@ -67,6 +71,11 @@ pub struct MainWindow {
     pub protondb_page: Rc<ProtonDbPage>,
     pub proton_page: Rc<ProtonPage>,
     pub proton_games: Rc<ProtonGames>,
+    preferences_place: adw::Bin,
+    /// Over the right side of the pages
+    preferences_panel: adw::Bin,
+    /// While their page is shown
+    pub(super) open_preferences: RefCell<Option<Rc<Preferences>>>,
     /// The tests have their own
     pub is_steam_running: Cell<fn() -> bool>,
     pub is_heroic_running: Cell<fn() -> bool>,
@@ -160,7 +169,7 @@ impl MainWindow {
         );
         games.set_click_launches(settings.cover_launches_game);
         let empty = adw::StatusPage::builder().child(&import).build();
-        let top = Top::new(&add_menu(), &main_menu());
+        let top = Top::new(&add_menu());
         let hero = Hero::new(&ratings);
         let stage = Stage::new(&top.widget, &hero, &games, &empty, settings.layout);
 
@@ -176,11 +185,21 @@ impl MainWindow {
         pages.add_named(&proton_page.widget, Some("proton"));
         let proton_games = ProtonGames::new();
         pages.add_named(&proton_games.widget, Some("proton-games"));
+        let preferences_place = adw::Bin::new();
+        pages.add_named(&preferences_place, Some("preferences"));
         pages.set_visible_child_name("library");
 
         let toasts = adw::ToastOverlay::new();
         toasts.set_vexpand(true);
-        toasts.set_child(Some(&pages));
+        let preferences_panel = adw::Bin::builder()
+            .halign(gtk::Align::End)
+            .width_request(PANEL_WIDTH)
+            .css_classes(["preferences-panel"])
+            .visible(false)
+            .build();
+        let overlay = gtk::Overlay::builder().child(&pages).build();
+        overlay.add_overlay(&preferences_panel);
+        toasts.set_child(Some(&overlay));
         let hint_bar = HintBar::new();
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -206,6 +225,9 @@ impl MainWindow {
             protondb_page,
             proton_page,
             proton_games,
+            preferences_place,
+            preferences_panel,
+            open_preferences: RefCell::default(),
             open_address: Cell::new(crate::ui::launch_options::open_address),
             is_heroic_running: Cell::new(heroic_proton::is_running),
             is_steam_running: Cell::new(launch_options::is_steam_running),
@@ -258,6 +280,46 @@ impl MainWindow {
     }
 
     fn connect(self: &Rc<Self>) {
+        // One of them always changes when the other does
+        self.proton_page.tabs[1].connect_toggled(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| this.draw_proton_page()
+        ));
+        self.top.menu.set_create_popup_func(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |button| {
+                let style = this.settings.borrow().main_menu;
+                let shows_hidden = this.top.tabs.selected() == Shown::Hidden;
+                button.set_popover(Some(&main_menu(style, this.sort.get(), shows_hidden)));
+            }
+        ));
+        // From the library beside the panel, as from inside of it
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, _| {
+                if key != gtk::gdk::Key::Escape || this.open_preferences.borrow().is_none() {
+                    return glib::Propagation::Proceed;
+                }
+                this.leave_page();
+                glib::Propagation::Stop
+            }
+        ));
+        self.pages.add_controller(keys);
+        self.pages.connect_visible_child_name_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |pages| {
+                if pages.visible_child_name().as_deref() != Some("preferences") {
+                    this.close_preferences();
+                }
+            }
+        ));
         self.protondb_page.connect_apply(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -446,9 +508,6 @@ impl MainWindow {
                     this.back_to_library();
                 }
                 this.set_searching(!this.top.is_searching());
-            }),
-            simple("guide", |this| {
-                this.show_guide();
             }),
             simple("focus-games", |this| this.focus_games_if_lost()),
             simple("back-to-library", |this| this.back_to_library()),
@@ -865,10 +924,37 @@ impl MainWindow {
         self.update_hints();
     }
 
+    /// Returns whether they were open.
+    fn close_preferences(&self) -> bool {
+        self.preferences_place.set_child(gtk::Widget::NONE);
+        self.preferences_panel.set_child(gtk::Widget::NONE);
+        self.preferences_panel.set_visible(false);
+        self.open_preferences.take().is_some()
+    }
+
     /// From the versions to the games, when they were opened there.
     pub(super) fn leave_page(self: &Rc<Self>) {
+        let preferences = self.open_preferences.borrow().clone();
+        if preferences.is_some_and(|preferences| preferences.leave_removed()) {
+            return;
+        }
+        // The panel, over a page that is not the library
+        let page = self.pages.visible_child_name();
+        if !matches!(page.as_deref(), Some("library" | "preferences")) && self.close_preferences() {
+            self.pages.child_focus(gtk::DirectionType::TabForward);
+            self.update_hints();
+            return;
+        }
         let is_in_versions = self.pages.visible_child_name().as_deref() == Some("proton");
-        if is_in_versions && self.proton_page.from_games.get() {
+        let is_in_games = self.pages.visible_child_name().as_deref() == Some("proton-games");
+        let version = self.proton_games.only_id().filter(|_| is_in_games);
+        if version.is_some() {
+            // Where it was opened, which goes on to where it was opened from
+            let from_games = self.proton_page.from_games.get();
+            self.show_proton_versions();
+            self.proton_page.from_games.set(from_games);
+            self.proton_page.wanted.replace(version);
+        } else if is_in_versions && self.proton_page.from_games.get() {
             self.show_proton_games(None);
             self.proton_games.manage.grab_focus();
         } else {
@@ -878,6 +964,7 @@ impl MainWindow {
 
     pub(super) fn back_to_library(self: &Rc<Self>) {
         self.pages.set_visible_child_name("library");
+        self.close_preferences();
         self.games.grab_focus();
         self.update_hints();
     }
@@ -939,7 +1026,11 @@ impl MainWindow {
         self.put_back(vec![game]) == 1
     }
 
+    /// Open the preferences, which are made again each time.
     pub fn preferences(self: &Rc<Self>) -> Rc<Preferences> {
+        if let Some(preferences) = &*self.open_preferences.borrow() {
+            return preferences.clone();
+        }
         let settings = self.settings.borrow().clone();
         let import = ImportPage::new(
             settings.import.clone(),
@@ -971,11 +1062,6 @@ impl MainWindow {
                 preferences.show_removed(this.removed_games(), restore);
             }
         ));
-        // The dialog owns its state until it closes
-        let owner = RefCell::new(Some(preferences.clone()));
-        preferences.dialog.connect_closed(move |_| {
-            owner.take();
-        });
         preferences
             .exit_after_launch
             .set_active(settings.exit_after_launch);
@@ -1023,13 +1109,7 @@ impl MainWindow {
         preferences.check_now.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            #[weak(rename_to = dialog)]
-            preferences.dialog,
-            move |_| {
-                // What it finds is said in the window
-                dialog.close();
-                this.check_updates(false);
-            }
+            move |_| this.check_updates(false)
         ));
         const MODES: [HintMode; 3] = [HintMode::Auto, HintMode::Always, HintMode::Never];
         const STYLES: [HintStyle; 3] = [HintStyle::Auto, HintStyle::Xbox, HintStyle::Playstation];
@@ -1065,26 +1145,83 @@ impl MainWindow {
         preferences.remove_all.connect_activated(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            #[weak(rename_to = dialog)]
-            preferences.dialog,
             move |_| {
-                // The toast with the undo button is in the window
-                dialog.close();
+                this.back_to_library();
                 this.remove_all();
             }
         ));
-        preferences.dialog.present(Some(&self.window));
+        let row = &preferences.menu;
+        row.set_selected(settings.main_menu as u32);
+        row.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |row| {
+                this.settings.borrow_mut().main_menu = match row.selected() {
+                    1 => MainMenu::Compact,
+                    _ => MainMenu::Panel,
+                };
+                this.save_settings();
+            }
+        ));
+        let row = &preferences.place;
+        row.set_selected(settings.preferences as u32);
+        row.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[weak]
+            preferences,
+            move |row| {
+                let place = match row.selected() {
+                    1 => PreferencesPlace::Panel,
+                    _ => PreferencesPlace::Page,
+                };
+                this.settings.borrow_mut().preferences = place;
+                this.save_settings();
+                // Not while its list of choices closes
+                glib::idle_add_local_once(move || {
+                    if this.close_preferences() {
+                        this.place_preferences(&preferences);
+                        preferences.place.grab_focus();
+                    }
+                });
+            }
+        ));
+        self.place_preferences(&preferences);
+        preferences.grab_focus();
+        self.update_hints();
         preferences
+    }
+
+    fn place_preferences(&self, preferences: &Rc<Preferences>) {
+        let place = self.settings.borrow().preferences;
+        let is_page = self.pages.visible_child_name().as_deref() == Some("preferences");
+        if place == PreferencesPlace::Panel {
+            if is_page {
+                self.pages.set_visible_child_name("library");
+            }
+            self.preferences_panel.set_child(Some(&preferences.widget));
+            self.preferences_panel.set_visible(true);
+        } else {
+            self.preferences_place.set_child(Some(&preferences.widget));
+        }
+        self.open_preferences.replace(Some(preferences.clone()));
+        if place == PreferencesPlace::Page {
+            self.pages.set_visible_child_name("preferences");
+        }
     }
 
     // Keeping the window up to date
 
     fn set_sort(&self, mode: SortMode) {
+        let focus = self.menu_focus();
         self.sort.set(mode);
         self.sorter.changed(gtk::SorterChange::Different);
         self.games.select(0);
         self.settings.borrow_mut().sort = mode.id().into();
         self.save_settings();
+        if let Some(focus) = focus {
+            focus.grab_focus();
+        }
     }
 
     pub(super) fn update_tabs(&self) {
@@ -1165,32 +1302,6 @@ impl MainWindow {
 
 fn toast(text: &str) -> adw::Toast {
     adw::Toast::builder().title(text).use_markup(false).build()
-}
-
-pub(super) fn main_menu() -> gio::Menu {
-    let sort = gio::Menu::new();
-    for (_, id, label) in SortMode::ALL {
-        sort.append(Some(label), Some(&format!("win.sort::{id}")));
-    }
-    let layouts = gio::Menu::new();
-    for (_, id, label) in Layout::ALL {
-        layouts.append(Some(label), Some(&format!("win.layout::{id}")));
-    }
-    let library = gio::Menu::new();
-    library.append_submenu(Some("Layout"), &layouts);
-    library.append_submenu(Some("Sort"), &sort);
-    library.append(Some("Show Hidden"), Some("win.show-hidden"));
-    let app = gio::Menu::new();
-    app.append(Some("Preferences"), Some("win.preferences"));
-    app.append(Some("Proton"), Some("win.proton-games"));
-    app.append(Some("Launch Options Guide"), Some("win.guide"));
-    app.append(Some("Check for Updates"), Some("win.check-updates"));
-    app.append(Some("About Lambda"), Some("win.about"));
-
-    let menu = gio::Menu::new();
-    menu.append_section(None, &library);
-    menu.append_section(None, &app);
-    menu
 }
 
 fn add_menu() -> gio::Menu {
